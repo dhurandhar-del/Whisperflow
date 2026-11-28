@@ -29,6 +29,8 @@ scan a prescription, and try MediMitra. To see the family view, open
 
 ## Contents
 
+For the proposed Python-backed revamp, see the [MediMantra v2 design documents](docs/revamp/README.md).
+
 - [The problem](#the-problem)
 - [What MediMantra does](#what-medimantra-does)
 - [Impact](#impact)
