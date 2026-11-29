@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { FlaskConical, HeartHandshake, LogIn, Stethoscope, User } from "lucide-react";
+import { HeartHandshake, LogIn, Stethoscope, User } from "lucide-react";
 import { api, ApiError, hardNavigate } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { useT } from "@/components/i18n-provider";
@@ -51,13 +51,6 @@ export function SignInForm({ next, invite }: { next: string | null; invite: bool
   return (
     <form onSubmit={submit} className="flex flex-col gap-5">
       <LanguagePicker />
-      <div className="rounded-2xl border-2 border-warning bg-warning-soft px-5 py-4 text-warning">
-        <p className="flex items-center gap-2 text-lg font-bold">
-          <FlaskConical aria-hidden="true" className="size-6 shrink-0" />
-          {t.signin.testLabel}
-        </p>
-        <p className="mt-1 text-base">{t.signin.testHint}</p>
-      </div>
       {invite ? (
         <Notice kind="info">{t.signin.inviteNote}</Notice>
       ) : (
