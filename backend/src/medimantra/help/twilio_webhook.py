@@ -67,14 +67,30 @@ def _relay_row(cur, relay_id: UUID) -> dict | None:
     return cur.fetchone()
 
 
+def _candidate_urls(request: Request, configured: str) -> list[str]:
+    """The URL Twilio signed: normally the one we gave it; also the URL as
+    received (and as rebuilt from proxy headers), in case a proxy rewrote it."""
+    seen = [configured, str(request.url), str(request.url.replace(scheme="https"))]
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host")
+    proto = request.headers.get("x-forwarded-proto", "https")
+    if host:
+        query = f"?{request.url.query}" if request.url.query else ""
+        seen.append(f"{proto}://{host}{request.url.path}{query}")
+    return list(dict.fromkeys(seen))
+
+
 async def _signed_form(request: Request, relay_id: UUID, kind: str) -> dict | None:
     form = await request.form()
     params = {k: str(v) for k, v in form.items()}
-    url = twilio_calls.relay_url(relay_id, kind)
-    if not twilio_calls.valid_signature(url, params, request.headers.get("x-twilio-signature", "")):
-        log.warning("twilio relay webhook: bad signature")
-        return None
-    return params
+    signature = request.headers.get("x-twilio-signature", "")
+    candidates = _candidate_urls(request, twilio_calls.relay_url(relay_id, kind))
+    for url in candidates:
+        if twilio_calls.valid_signature(url, params, signature):
+            return params
+    # Diagnostics without values: which URLs were tried and which fields arrived.
+    log.warning("twilio relay webhook: bad signature; signature=%s content_type=%s fields=%s urls=%s",
+                bool(signature), request.headers.get("content-type"), sorted(params), candidates)
+    return None
 
 
 @router.post("/relay/{relay_id}/twiml")
