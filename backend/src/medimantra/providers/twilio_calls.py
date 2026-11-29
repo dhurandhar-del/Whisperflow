@@ -65,10 +65,24 @@ def say_twiml(locale: str, text: str) -> str:
     return str(vr)
 
 
-def place_relay_call(relay_id, phone: str, twiml: str) -> Outcome:
+def _create_call(to: str, twiml: str, **optional):
+    """Place a call. Trial accounts refuse optional parameters ("trial
+    accounts have limited parameter access"), so retry with only the basics;
+    the worker then polls the call's status instead of receiving callbacks."""
+    from twilio.base.exceptions import TwilioRestException
+
     s = settings()
-    call = client().calls.create(
-        to=e164(phone), from_=s.twilio_caller_id, twiml=twiml, timeout=30,
+    try:
+        return client().calls.create(to=to, from_=s.twilio_caller_id, twiml=twiml, **optional)
+    except TwilioRestException as e:
+        if not optional or "trial" not in str(getattr(e, "msg", "")).lower():
+            raise
+        return client().calls.create(to=to, from_=s.twilio_caller_id, twiml=twiml)
+
+
+def place_relay_call(relay_id, phone: str, twiml: str) -> Outcome:
+    call = _create_call(
+        e164(phone), twiml, timeout=30,
         status_callback=relay_url(relay_id, "status"), status_callback_method="POST",
         status_callback_event=["answered", "completed"],
     )
@@ -144,13 +158,12 @@ def reject_twiml(message: str = "Sorry, this call could not be placed.") -> str:
 def place_alert_call(attempt_id: str, phone: str, patient_name: str) -> Outcome:
     from twilio.twiml.voice_response import VoiceResponse
 
-    s = settings()
     vr = VoiceResponse()
     msg = f"This is MediMantra. {patient_name} needs help. Please call them now."
     vr.say(msg, **VOICE)
     vr.pause(length=1)
     vr.say(msg, **VOICE)
-    call = client().calls.create(to=e164(phone), from_=s.twilio_caller_id, twiml=str(vr), timeout=30)
+    call = _create_call(e164(phone), str(vr), timeout=30)
     return Outcome("unknown", call.sid)
 
 

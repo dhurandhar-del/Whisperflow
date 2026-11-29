@@ -161,3 +161,23 @@ def test_real_twilio_client_builds():
     finally:
         twilio_calls.client.cache_clear()
         s.twilio_account_sid, s.twilio_auth_token = saved
+
+
+def test_trial_account_retries_without_optional_parameters(twilio):  # noqa: F811
+    """Twilio trial accounts reject optional call parameters; the call still goes out."""
+    from twilio.base.exceptions import TwilioRestException
+
+    real_create = twilio._calls.create
+    attempts = []
+
+    def create(**kw):
+        attempts.append(sorted(kw))
+        if "timeout" in kw or "status_callback" in kw:
+            raise TwilioRestException(400, "uri", msg="Unable to create record: Invalid or disallowed parameters provided"
+                                      " - trial accounts have limited parameter access")
+        return real_create(**kw)
+
+    twilio._calls.create = create
+    out = twilio_calls.place_relay_call("abc", "+91 98765 00210", "<Response/>")
+    assert out.provider_ref.startswith("CA")
+    assert attempts[-1] == ["from_", "to", "twiml"] and len(attempts) == 2

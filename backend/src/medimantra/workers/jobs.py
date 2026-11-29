@@ -281,8 +281,9 @@ def relay_call(payload: dict) -> None:
         if out.provider_ref:
             cur.execute("update help_relays set provider_ref = %s, simulated = false, updated_at = now() where id = %s",
                         (out.provider_ref, rid))
-            # A safety net in case Twilio's status callback never arrives.
-            enqueue(cur, "relay_reconcile", f"relay-reconcile:{rid}", {"relay_id": rid}, r["patient_id"], delay_seconds=120)
+            # Reads the call's status if Twilio's callback doesn't arrive (trial
+            # accounts send none); retries with backoff while the call is live.
+            enqueue(cur, "relay_reconcile", f"relay-reconcile:{rid}", {"relay_id": rid}, r["patient_id"], delay_seconds=20)
         else:
             cur.execute("update help_relays set state = 'failed', simulated = false, updated_at = now() where id = %s", (rid,))
 
