@@ -8,13 +8,13 @@ export default async function HelpPage({ searchParams }: { searchParams: SearchP
   await requireRole("patient");
   const [t, data, sp] = await Promise.all([
     getT(),
-    apiGet<{ contacts: HelpContact[]; simulated: boolean }>("/v2/help/contacts"),
+    apiGet<{ contacts: HelpContact[]; simulated: boolean; web_calling?: boolean }>("/v2/help/contacts"),
     searchParams,
   ]);
   return (
     <div data-urgent>
       <PageHeader title={t.help.title} />
-      <HelpClient initialContacts={data.contacts} simulated={data.simulated} autoStart={sp.start === "1"} />
+      <HelpClient initialContacts={data.contacts} simulated={data.simulated} autoStart={sp.start === "1"} webCalling={Boolean(data.web_calling)} />
     </div>
   );
 }

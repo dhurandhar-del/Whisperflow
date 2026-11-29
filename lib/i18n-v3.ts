@@ -184,6 +184,14 @@ const en = {
     callNow: "Call now",
     call112: "Call 112 instead",
     setUp: "Set up a help contact",
+    webCall: (name: string) => `Call ${name} from this device`,
+    webHint: "Uses this device’s microphone. No phone needed.",
+    webConnecting: (name: string) => `Connecting to ${name}…`,
+    webOnCall: (name: string, time: string) => `On a call with ${name} · ${time}`,
+    webMute: "Mute",
+    webUnmute: "Unmute",
+    webHangUp: "Hang up",
+    webEnded: "Call ended.",
   },
   settings: {
     voiceSpeed: "Voice speed",
@@ -277,6 +285,7 @@ const en = {
     otp_expired: "That code has expired. Please ask for a new one.",
     otp_rate_limited: "Too many codes were requested. Please wait a few minutes.",
     invalid_phone: "Please enter a 10-digit Indian mobile number.",
+    web_call_unavailable: "Calling from this device is not available right now. Use the phone button instead.",
   } as Record<string, string>,
 };
 
@@ -461,6 +470,14 @@ const hi: V3 = {
     callNow: "अभी कॉल करें",
     call112: "इसके बजाय 112 पर कॉल करें",
     setUp: "मदद संपर्क जोड़ें",
+    webCall: (name) => `इसी डिवाइस से ${name} को कॉल करें`,
+    webHint: "इस डिवाइस का माइक इस्तेमाल होगा। फ़ोन की ज़रूरत नहीं।",
+    webConnecting: (name) => `${name} से जोड़ रहे हैं…`,
+    webOnCall: (name, time) => `${name} से बात हो रही है · ${time}`,
+    webMute: "म्यूट",
+    webUnmute: "अनम्यूट",
+    webHangUp: "कॉल काटें",
+    webEnded: "कॉल खत्म हुई।",
   },
   settings: {
     voiceSpeed: "आवाज़ की गति",
@@ -553,6 +570,7 @@ const hi: V3 = {
     otp_expired: "कोड की समय-सीमा खत्म हो गई। नया कोड मँगाएँ।",
     otp_rate_limited: "बहुत सारे कोड माँगे गए। कुछ मिनट रुकें।",
     invalid_phone: "कृपया 10 अंकों का भारतीय मोबाइल नंबर डालें।",
+    web_call_unavailable: "अभी इस डिवाइस से कॉल नहीं हो सकती। फ़ोन वाला बटन इस्तेमाल करें।",
   },
 };
 
@@ -735,6 +753,14 @@ const te: V3 = {
     callNow: "ఇప్పుడే కాల్ చేయండి",
     call112: "బదులుగా 112కి కాల్ చేయండి",
     setUp: "సహాయ సంప్రదింపు జోడించండి",
+    webCall: (name) => `ఈ పరికరం నుండి ${name}కి కాల్ చేయండి`,
+    webHint: "ఈ పరికరం మైక్ వాడుతుంది. ఫోన్ అవసరం లేదు.",
+    webConnecting: (name) => `${name}కి కలుపుతున్నాం…`,
+    webOnCall: (name, time) => `${name}తో మాట్లాడుతున్నారు · ${time}`,
+    webMute: "మ్యూట్",
+    webUnmute: "అన్‌మ్యూట్",
+    webHangUp: "కాల్ ముగించండి",
+    webEnded: "కాల్ ముగిసింది.",
   },
   settings: {
     voiceSpeed: "స్వర వేగం",
@@ -827,6 +853,7 @@ const te: V3 = {
     otp_expired: "కోడ్ గడువు ముగిసింది. కొత్తది అడగండి.",
     otp_rate_limited: "చాలా కోడ్‌లు అడిగారు. కొన్ని నిమిషాలు ఆగండి.",
     invalid_phone: "దయచేసి 10 అంకెల భారతీయ మొబైల్ నంబర్ నమోదు చేయండి.",
+    web_call_unavailable: "ప్రస్తుతం ఈ పరికరం నుండి కాల్ చేయలేరు. ఫోన్ బటన్ వాడండి.",
   },
 };
 

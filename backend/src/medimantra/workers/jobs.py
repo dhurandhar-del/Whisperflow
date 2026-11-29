@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from ..db import enqueue, worker_tx
-from ..providers import simulated
+from ..providers import connect, simulated
 from ..providers.models import model_provider
 from ..schedules import logic
 
@@ -193,8 +193,30 @@ def help_dispatch(payload: dict) -> None:
             if s and s["state"] == "scheduled":
                 raise Retry("cancel window still open")
             return
-        cur.execute("select phone from help_contacts where id = %s", (claimed["contact_id"],))
-        phone = cur.fetchone()["phone"]
+        cur.execute("select c.phone, p.display_name from help_contacts c join patient_profiles p on p.id = c.patient_id"
+                    " where c.id = %s", (claimed["contact_id"],))
+        row = cur.fetchone()
+        phone = row["phone"]
+    if connect.enabled():
+        # Ringing: the attempt stays "dispatching" until Connect reports the
+        # callee connected or the call ended (help_reconcile).
+        try:
+            out = connect.place_alert_call(attempt_id, phone, row["display_name"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("connect alert call failed: %s", type(e).__name__)
+            out = connect.Outcome("unknown", "")
+        with worker_tx() as cur:
+            cur.execute("update help_attempts set provider_ref = %s, updated_at = now() where id = %s and state = 'dispatching'",
+                        (out.provider_ref or None, attempt_id))
+            if out.provider_ref:
+                enqueue(cur, "help_reconcile", f"help-reconcile:{attempt_id}",
+                        {"attempt_id": attempt_id, "contact_id": out.provider_ref}, delay_seconds=8)
+            else:
+                cur.execute("update help_attempts set state = 'unknown', updated_at = now() where id = %s and state = 'dispatching'",
+                            (attempt_id,))
+        if not out.provider_ref:
+            raise Hold("call outcome unknown")
+        return
     try:
         out = simulated.place_call(attempt_id, phone)
     except Exception:
@@ -208,6 +230,25 @@ def help_dispatch(payload: dict) -> None:
     if state == "unknown":
         # Never silently retry an uncertain urgent call.
         raise Hold("call outcome unknown")
+
+
+def help_reconcile(payload: dict) -> None:
+    """Read an alert call's real outcome from Connect. Retries (with backoff)
+    while it rings; if it never resolves the job goes to review and the
+    attempt stays 'unknown' — never reported as connected."""
+    try:
+        status = connect.call_outcome(payload["contact_id"])
+    except Exception as e:  # noqa: BLE001
+        log.warning("connect describe failed: %s", type(e).__name__)
+        status = "unknown"
+    with worker_tx() as cur:
+        if status in ("connected", "failed"):
+            cur.execute("update help_attempts set state = %s, updated_at = now() where id = %s and state = 'dispatching'",
+                        (status, payload["attempt_id"]))
+            cur.execute("insert into audit_events (action, resource_kind, resource_id) values (%s, 'help_attempt', %s)",
+                        (f"help.{status}", payload["attempt_id"]))
+            return
+    raise Retry("call still ringing")
 
 
 def maintenance(payload: dict) -> None:
@@ -231,5 +272,6 @@ HANDLERS = {
     "visit_book": visit_book,
     "visit_reconcile": visit_reconcile,
     "help_dispatch": help_dispatch,
+    "help_reconcile": help_reconcile,
     "maintenance": maintenance,
 }

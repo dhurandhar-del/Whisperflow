@@ -9,6 +9,7 @@ import { LOCALES } from "@/lib/format";
 import type { HelpAttempt, HelpContact, HelpState } from "@/lib/types";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
+import { WebCall } from "@/components/help/web-call";
 import { Card, CardTitle, Chip, Notice, SimulatedBadge, Toggle, btn, field } from "@/components/ui";
 
 const ACTIVE: HelpState[] = ["scheduled", "dispatching"];
@@ -20,9 +21,11 @@ const ACTIVE: HelpState[] = ["scheduled", "dispatching"];
  * big Cancel, then shows only the state the API reports: "unknown" is "Not
  * confirmed", never success. No decorative motion on this screen.
  */
-export function HelpClient({ initialContacts, simulated, autoStart = false }: {
+export function HelpClient({ initialContacts, simulated, autoStart = false, webCalling = false }: {
   initialContacts: HelpContact[];
   simulated: boolean;
+  /** Amazon Connect is configured: offer "Call … from this device". */
+  webCalling?: boolean;
   /** True only when the patient tapped "Get help" on Home: the countdown starts at once. */
   autoStart?: boolean;
 }) {
@@ -209,16 +212,20 @@ export function HelpClient({ initialContacts, simulated, autoStart = false }: {
               <LifeBuoy aria-hidden="true" className="size-9" />
               {busy === "start" ? t.common.loading : t.v3.home.getHelp}
             </button>
+            {webCalling ? <WebCall contactId={auto.id} name={auto.name} /> : null}
             <a href={tel(auto.phone)} className={btn.secondary}>
               <Phone aria-hidden="true" className="size-6" />
               {t.help.callContact(auto.name)}
             </a>
           </>
         ) : primary ? (
+          <>
+          {webCalling ? <WebCall contactId={primary.id} name={primary.name} /> : null}
           <a href={tel(primary.phone)} className={`${btn.help} min-h-24 w-full max-w-xl text-[1.444rem]`}>
             <Phone aria-hidden="true" className="size-9" />
             {t.help.callContact(primary.name)}
           </a>
+          </>
         ) : (
           <Notice kind="info">{t.help.noContact}</Notice>
         )}

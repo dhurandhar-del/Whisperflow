@@ -56,6 +56,14 @@ class Settings(BaseSettings):
 
     # Providers
     providers_simulated: bool = True
+    # Calls: "simulated" (demo) or "connect" (Amazon Connect; see docs/v3/amazon-connect.md).
+    call_provider: str = "simulated"
+    connect_region: str = "ap-southeast-1"
+    connect_instance_id: str = ""
+    connect_web_flow_id: str = ""  # inbound flow: announce, then transfer to $.Attributes.destination
+    connect_alert_flow_id: str = ""  # outbound flow: play the help message
+    connect_source_number: str = ""  # E.164 number claimed in the instance, used as caller ID
+    web_calls_per_hour: int = 10
     webhook_secret: str = "dev-webhook-secret-change-me"
 
     # Limits

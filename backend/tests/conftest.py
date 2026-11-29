@@ -51,6 +51,10 @@ def database():
     publish(verbose=False)
     with psycopg.connect(os.environ["MM_OWNER_DATABASE_URL"], autocommit=True) as c:
         c.execute("delete from outbox")
+        # Bookings from earlier runs would otherwise use up the seeded slots.
+        c.execute("delete from packet_items")
+        c.execute("delete from visit_packets")
+        c.execute("delete from appointments")
     client().flushdb()
     yield
     from medimantra.db import close_pools

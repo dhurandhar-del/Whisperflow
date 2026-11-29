@@ -16,8 +16,16 @@ from ..config import settings
 from ..db import actor_tx, audit, enqueue
 from ..errors import APIError, conflict, not_found
 from ..identity.service import Actor, current_actor
+from ..providers import connect
+from ..ratelimit import client as redis_client
+from ..ratelimit import limit
 
 router = APIRouter(prefix="/v2/help", tags=["help"])
+
+
+def calls_simulated() -> bool:
+    """Calls are simulated unless a real call provider (Amazon Connect) is configured."""
+    return settings().providers_simulated and not connect.enabled()
 
 
 class ContactIn(BaseModel):
@@ -35,7 +43,8 @@ def list_contacts(actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
         cur.execute("select * from help_contacts where patient_id = %s order by created_at", (p["id"],))
-        return {"contacts": [_contact_view(c) for c in cur.fetchall()], "simulated": settings().providers_simulated}
+        return {"contacts": [_contact_view(c) for c in cur.fetchall()], "simulated": calls_simulated(),
+                "web_calling": connect.enabled() and bool(settings().connect_web_flow_id)}
 
 
 @router.post("/contacts", status_code=201)
@@ -51,7 +60,7 @@ def add_contact(body: ContactIn, actor: Actor = Depends(current_actor)):
         # confirms it. A connected pilot verifies by a provider check instead.
         cur.execute(
             "insert into help_contacts (patient_id, name, phone, auto_contact, verified) values (%s,%s,%s,%s,%s) returning *",
-            (p["id"], body.name.strip(), body.phone.strip(), body.auto_contact, settings().providers_simulated),
+            (p["id"], body.name.strip(), body.phone.strip(), body.auto_contact, settings().providers_simulated or connect.enabled()),
         )
         c = cur.fetchone()
         audit(cur, actor.account_id, p["id"], "help_contact.create", "help_contact", c["id"])
@@ -104,7 +113,7 @@ def start_attempt(actor: Actor = Depends(current_actor), idempotency_key: str | 
         deadline = datetime.now(UTC) + timedelta(seconds=settings().help_cancel_seconds)
         cur.execute(
             "insert into help_attempts (patient_id, contact_id, cancel_deadline, simulated) values (%s,%s,%s,%s) returning *",
-            (p["id"], c["id"], deadline, settings().providers_simulated),
+            (p["id"], c["id"], deadline, calls_simulated()),
         )
         a = cur.fetchone()
         enqueue(cur, "help_dispatch", f"help:{a['id']}", {"attempt_id": str(a["id"])}, p["id"],
@@ -147,3 +156,53 @@ def get_attempt(attempt_id: UUID, actor: Actor = Depends(current_actor)):
         if not a:
             raise not_found()
     return {"attempt": _attempt_view(a, a), "native_call": {"phone": a["phone"]}}
+
+
+# ---------------------------------------------------------------------
+# Web calls: the patient calls a help contact from the browser, with no
+# phone, through Amazon Connect. The destination always comes from the
+# patient's own saved contacts; the browser only names which contact.
+# ---------------------------------------------------------------------
+
+WEB_CALL_TTL = 2 * 3600
+
+
+class WebCallIn(BaseModel):
+    contact_id: UUID
+
+
+@router.post("/web-calls", status_code=201)
+def start_web_call(body: WebCallIn, actor: Actor = Depends(current_actor), idempotency_key: str | None = Header(default=None)):
+    if not (connect.enabled() and settings().connect_web_flow_id):
+        raise APIError(503, "web_call_unavailable", detail={"native_call": True})
+    with actor_tx(actor.account_id) as cur:
+        p = own_profile(cur, actor)
+        cur.execute("select * from help_contacts where id = %s and patient_id = %s", (body.contact_id, p["id"]))
+        c = cur.fetchone()
+        if not c:
+            raise not_found()
+        key = RequestKey(cur, actor, idempotency_key, "help.web_call", {"contact_id": str(body.contact_id)})
+        if key.existing:
+            return key.existing
+        limit(actor.account_id, "web_call", settings().web_calls_per_hour, 3600)
+        try:
+            call = connect.start_web_call(key.key, p["display_name"], c["name"], c["phone"])
+        except APIError:
+            raise
+        except Exception as e:
+            raise APIError(503, "web_call_unavailable", retryable=True, detail={"native_call": True}) from e
+        audit(cur, actor.account_id, p["id"], "help.web_call", "help_contact", c["id"])
+        # Remember who owns the call, so only they can hang it up.
+        redis_client().set(f"webcall:{call['contact_id']}", str(actor.account_id), ex=WEB_CALL_TTL)
+        return key.store({"call": call, "recipient": {"name": c["name"]}})
+
+
+@router.post("/web-calls/{contact_id}/end")
+def end_web_call(contact_id: str, actor: Actor = Depends(current_actor)):
+    owner = redis_client().get(f"webcall:{contact_id}")
+    owner = owner.decode() if isinstance(owner, bytes) else owner
+    if owner != str(actor.account_id):
+        raise not_found()
+    connect.end_contact(contact_id)
+    redis_client().delete(f"webcall:{contact_id}")
+    return {"ok": True}
