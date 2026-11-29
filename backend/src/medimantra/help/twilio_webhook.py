@@ -88,8 +88,9 @@ async def _signed_form(request: Request, relay_id: UUID, kind: str) -> dict | No
         if twilio_calls.valid_signature(url, params, signature):
             return params
     # Diagnostics without values: which URLs were tried and which fields arrived.
-    log.warning("twilio relay webhook: bad signature; signature=%s content_type=%s fields=%s urls=%s",
-                bool(signature), request.headers.get("content-type"), sorted(params), candidates)
+    log.warning("twilio relay webhook: bad signature; signature=%s content_type=%s fields=%s urls=%s headers=%s",
+                bool(signature), request.headers.get("content-type"), sorted(params), candidates,
+                sorted(request.headers.keys()))
     return None
 
 
