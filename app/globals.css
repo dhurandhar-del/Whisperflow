@@ -1,0 +1,250 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------
+   MediMantra theme — calm teal on white, tuned for elderly users.
+   Everything here is deliberately large and high contrast:
+   18px base text, >=56px touch targets, visible focus rings.
+   --------------------------------------------------------------- */
+
+@theme {
+  /* Teal ramp. --color-teal-700 is the action colour: 4.9:1 against
+     white, so white label text on a teal button passes WCAG AA. */
+  --color-teal-50: #f0faf8;
+  --color-teal-100: #d6efeb;
+  --color-teal-200: #a9ddd7;
+  --color-teal-300: #74c4bc;
+  --color-teal-400: #44a79e;
+  --color-teal-500: #1e8a80;
+  --color-teal-600: #137a70;
+  --color-teal-700: #0f766e;
+  --color-teal-800: #0b574f;
+  --color-teal-900: #0b2b2a;
+
+  /* Semantic tokens used by the components. */
+  --color-surface: #ffffff;
+  --color-surface-muted: #f2f7f6;
+  --color-ink: #0b2b2a;
+  --color-ink-muted: #3f5c58;
+  --color-line: #cbdedb;
+  --color-accent: var(--color-teal-700);
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #e3f4f1;
+  /* Status colours. Each strong colour is >=4.5:1 on white and on its own
+     soft tint, so text stays readable inside the banners and badges. */
+  --color-danger: #a6241c;
+  --color-danger-soft: #fdecea;
+  --color-warning: #9a4a00;
+  --color-warning-soft: #fff1e0;
+  --color-success: #156b3a;
+  --color-success-soft: #e6f4ea;
+
+  /* Adherence chart. Validated with the dataviz skill's checker: "taken"
+     is teal, not green, because green vs red is only dE 5.3 apart for
+     red-green colourblind readers (dE 11 with teal; target >= 8). Skipped
+     and upcoming are deliberately quiet; the legend and table carry them. */
+  --color-chart-taken: #0f766e;
+  --color-chart-missed: #a6241c;
+  --color-chart-skipped: #7a8a87;
+  --color-chart-upcoming: #a9ddd7;
+  /* "No entry yet" is amber, not red: it is not a confirmed missed dose. */
+  --color-chart-noentry: #b45309;
+
+  /* 18px base. Tailwind's text-base therefore reads as 18px and the
+     rest of the scale steps up from there. */
+  --text-base: 1.125rem;
+  --text-base--line-height: 1.6;
+  --text-lg: 1.3125rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
+  --text-3xl: 2.25rem;
+
+  /* Minimum comfortable hit area, and the height of the tab bar. */
+  --spacing-touch: 3.5rem;
+  --spacing-nav: 5.25rem;
+  --spacing-sidebar: 16rem;
+
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+}
+
+:root {
+  color-scheme: light;
+  font-size: 18px;
+}
+
+/* Text size preference (profile.text_size). Everything is in rem, so the
+   whole interface scales, and browser zoom still works on top. */
+:root[data-text-size="large"] {
+  font-size: 20px;
+}
+:root[data-text-size="xlarge"] {
+  font-size: 23px;
+}
+
+/* High-contrast dark variant. Elderly users often invert their
+   display; keep the same contrast guarantees there. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --color-surface: #07201f;
+    --color-surface-muted: #0d2e2c;
+    --color-ink: #f0faf8;
+    --color-ink-muted: #a9ddd7;
+    --color-line: #1e4f4a;
+    --color-accent: #74c4bc;
+    --color-accent-ink: #042220;
+    --color-accent-soft: #123b38;
+    --color-danger: #ff9a8f;
+    --color-danger-soft: #3a1512;
+    --color-warning: #ffb866;
+    --color-warning-soft: #33220d;
+    --color-success: #7fd8a0;
+    --color-success-soft: #0f2e1c;
+    --color-chart-taken: #5fb8c9;
+    --color-chart-missed: #ff8a7a;
+    --color-chart-skipped: #8fa5a1;
+    --color-chart-upcoming: #1e4f4a;
+    --color-chart-noentry: #ffb866;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-surface: #07201f;
+  --color-surface-muted: #0d2e2c;
+  --color-ink: #f0faf8;
+  --color-ink-muted: #a9ddd7;
+  --color-line: #1e4f4a;
+  --color-accent: #74c4bc;
+  --color-accent-ink: #042220;
+  --color-accent-soft: #123b38;
+  --color-danger: #ff9a8f;
+  --color-danger-soft: #3a1512;
+  --color-warning: #ffb866;
+  --color-warning-soft: #33220d;
+  --color-success: #7fd8a0;
+  --color-success-soft: #0f2e1c;
+  --color-chart-taken: #5fb8c9;
+  --color-chart-missed: #ff8a7a;
+  --color-chart-skipped: #8fa5a1;
+  --color-chart-upcoming: #1e4f4a;
+  --color-chart-noentry: #ffb866;
+}
+
+body {
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Room for the navigation: below on phones (pb-nav on main), beside on
+   desktop. Pages without the nav (sign-in, public family page) need
+   neither. */
+body:not(:has([data-app-nav])) #main {
+  padding-bottom: 3rem;
+}
+
+@media (min-width: 1024px) {
+  body:has([data-app-nav]) #main {
+    padding-left: calc(var(--spacing-sidebar) + 2.5rem);
+    padding-right: 2.5rem;
+  }
+  #main {
+    padding-bottom: 3rem;
+  }
+}
+
+/* A focus ring that is impossible to miss. */
+*:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+  border-radius: 0.5rem;
+}
+
+/* Never shrink tap targets below the comfortable minimum. */
+button,
+a[role="button"],
+[role="tab"],
+input,
+select {
+  min-height: var(--spacing-touch);
+}
+
+/* Spinners mark real work in progress; the text beside them carries the state. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* Listening indicator: one short expanding ring behind the microphone. */
+@keyframes mic-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+.mic-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: mic-ring 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+/* Saved-state transition: a brief fade-in when a change is committed. */
+@keyframes saved-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.saved-in {
+  animation: saved-in 240ms ease-out;
+}
+
+/* Reduced motion: the OS setting or the profile's reduced_motion. Status
+   text always remains; only the movement goes. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .mic-ring {
+    opacity: 0.25;
+    transform: scale(1.15);
+  }
+}
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+:root[data-reduced-motion="true"] .mic-ring {
+  opacity: 0.25;
+  transform: scale(1.15);
+}
+
+/* Urgent screens carry no decorative motion at all. */
+[data-urgent] *,
+[data-urgent] *::before,
+[data-urgent] *::after {
+  animation: none !important;
+  transition: none !important;
+}

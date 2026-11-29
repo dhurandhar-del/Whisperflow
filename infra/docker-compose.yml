@@ -1,0 +1,53 @@
+# Local and CI stack for MediMantra v2: PostgreSQL (AGE + pgvector) and Redis.
+name: medimantra-v2
+services:
+  db:
+    build: ./postgres
+    image: medimantra/postgres-age-vector:16
+    # Preloading AGE lets non-superuser roles use the graph without LOAD.
+    command: ["postgres", "-c", "shared_preload_libraries=age"]
+    environment:
+      POSTGRES_USER: mm_owner
+      POSTGRES_PASSWORD: mm_owner_dev
+      POSTGRES_DB: medimantra
+    ports: ["55442:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mm_owner -d medimantra"]
+      interval: 2s
+      retries: 30
+    volumes: [dbdata:/var/lib/postgresql/data]
+  redis:
+    image: redis:7.4-alpine
+    ports: ["56379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+  # Optional: run the API and worker in containers (`--profile app`).
+  api:
+    profiles: ["app"]
+    build: ../backend
+    env_file: ../backend/.env
+    environment:
+      MM_OWNER_DATABASE_URL: postgresql://mm_owner:mm_owner_dev@db:5432/medimantra
+      MM_API_DATABASE_URL: postgresql://mm_api:mm_api_dev@db:5432/medimantra
+      MM_WORKER_DATABASE_URL: postgresql://mm_worker:mm_worker_dev@db:5432/medimantra
+      MM_RETRIEVAL_DATABASE_URL: postgresql://mm_retrieval:mm_retrieval_dev@db:5432/medimantra
+      MM_REDIS_URL: redis://redis:6379/0
+    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  worker:
+    profiles: ["app"]
+    build: ../backend
+    command: ["python", "-m", "medimantra.workers.runner"]
+    env_file: ../backend/.env
+    environment:
+      MM_WORKER_DATABASE_URL: postgresql://mm_worker:mm_worker_dev@db:5432/medimantra
+      MM_OWNER_DATABASE_URL: postgresql://mm_owner:mm_owner_dev@db:5432/medimantra
+      MM_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db: {condition: service_healthy}
+volumes:
+  dbdata:

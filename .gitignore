@@ -38,3 +38,14 @@ scratch/
 .idea/
 .DS_Store
 Thumbs.db
+next-env.d.ts
+*.tsbuildinfo
+
+.vercel
+.env*
+
+backend/.env
+backend/.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
