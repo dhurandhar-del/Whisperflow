@@ -4,10 +4,10 @@ import { apiGet, getDisplay, requireRole } from "@/lib/api-server";
 import { getDictionary } from "@/lib/i18n";
 import { fmtDateTime } from "@/lib/format";
 import type { VisitStatus } from "@/lib/types";
-import { PageHeader, SimulatedBadge } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 
 export default async function ClinicianHome() {
-  const me = await requireRole("clinician");
+  await requireRole("clinician");
   const [{ lang }, data] = await Promise.all([
     getDisplay(),
     apiGet<{
@@ -24,13 +24,7 @@ export default async function ClinicianHome() {
   const t = getDictionary(lang);
   return (
     <>
-      <PageHeader title={t.clinician.title} subtitle={t.clinician.subtitle}>
-        {me.provider?.simulated ? (
-          <p className="mt-3">
-            <SimulatedBadge label={t.clinician.simulated} />
-          </p>
-        ) : null}
-      </PageHeader>
+      <PageHeader title={t.clinician.title} subtitle={t.clinician.subtitle} />
       {data.visits.length === 0 ? (
         <p className="rounded-2xl border-2 border-dashed border-line px-5 py-8 text-center text-lg text-ink-muted">{t.clinician.empty}</p>
       ) : (

@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 from .config import settings
 
 CLINICIANS = [
-    ("Dr. Asha Rao (simulated)", "General physician", "asha.rao@clinic.example.com"),
-    ("Dr. Vikram Sethi (simulated)", "Cardiology", "vikram.sethi@clinic.example.com"),
+    ("Dr. Asha Rao", "General physician", "asha.rao@clinic.example.com"),
+    ("Dr. Vikram Sethi", "Cardiology", "vikram.sethi@clinic.example.com"),
 ]
 
 
@@ -21,15 +21,22 @@ def seed_reference_data(conn, days: int = 10) -> None:
 
     for name, specialty, email in CLINICIANS:
         subject = subject_for(email)
-        # Earlier seeds used fixed subjects; move them to the emulator's.
-        conn.execute("update accounts set subject = %s, email = %s where issuer = %s and display_name = %s and kind = 'clinician'"
-                     " and subject <> %s", (subject, email, issuer, name, subject))
+        # One account per clinician email: if the issuer or subject changed
+        # (e.g. a new public origin), move the existing account instead of
+        # creating a second clinician with a second set of slots.
+        conn.execute(
+            "update accounts set issuer = %s, subject = %s, display_name = %s"
+            " where id = (select id from accounts where email = %s and kind = 'clinician' order by created_at limit 1)"
+            " and not exists (select 1 from accounts x where x.issuer = %s and x.subject = %s)",
+            (issuer, subject, name, email, issuer, subject),
+        )
         acct = conn.execute(
             "insert into accounts (issuer, subject, email, display_name, kind) values (%s,%s,%s,%s,'clinician')"
-            " on conflict (issuer, subject) do update set kind = 'clinician' returning id",
+            " on conflict (issuer, subject) do update set kind = 'clinician', display_name = excluded.display_name returning id",
             (issuer, subject, email, name),
         ).fetchone()["id"]
-        prov = conn.execute("select id from providers where account_id = %s", (acct,)).fetchone()
+        prov = conn.execute("update providers set display_name = %s where account_id = %s returning id",
+                            (name, acct)).fetchone()
         if not prov:
             prov = conn.execute(
                 "insert into providers (display_name, specialty, account_id, verified, simulated)"

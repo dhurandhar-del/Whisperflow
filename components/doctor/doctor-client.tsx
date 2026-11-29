@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CalendarClock, Eye, Info, ShieldOff, XCircle } from "lucide-react";
+import { CalendarClock, Eye, ShieldOff, XCircle } from "lucide-react";
 import { api, ApiError, isUncertain } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { fmtDate, fmtDateTime } from "@/lib/format";
@@ -9,7 +9,7 @@ import type { Note, Preview, Slot, Visit, VisitStatus } from "@/lib/types";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
 import { PacketView } from "@/components/packet-view";
-import { Card, LiveRegion, Notice, SimulatedBadge, Spinner, btn } from "@/components/ui";
+import { Card, LiveRegion, Notice, Spinner, btn } from "@/components/ui";
 
 const STATUS_STYLE: Record<VisitStatus, string> = {
   requested: "border-line bg-surface text-ink",
@@ -121,17 +121,9 @@ export function DoctorClient({
     }
   }
 
-  const anySimulated = slots.some((s) => s.simulated) || visits.some((v) => v.simulated);
-
   return (
     <div className="flex flex-col gap-6">
       <LiveRegion message={msg?.kind === "success" ? msg.text : null} />
-      {anySimulated ? (
-        <p className="flex items-start gap-3 rounded-2xl border-2 border-warning bg-warning-soft px-5 py-4 text-lg font-semibold text-warning">
-          <Info aria-hidden="true" className="mt-0.5 size-6 shrink-0" />
-          {t.doctor.simulatedNote}
-        </p>
-      ) : null}
 
       <Card>
         <fieldset>
@@ -162,7 +154,6 @@ export function DoctorClient({
                     <span>
                       <span className="block text-lg font-bold">{fmtDateTime(s.starts_at, lang, timeZone)}</span>
                       <span className="block text-base text-ink-muted">{t.doctor.with(s.display_name, s.specialty)}</span>
-                      {s.simulated ? <SimulatedBadge label={t.common.simulated} /> : null}
                     </span>
                   </label>
                 </li>
@@ -272,7 +263,6 @@ export function DoctorClient({
                   <div>
                     <p className="text-lg font-bold">{fmtDateTime(v.starts_at, lang, timeZone)}</p>
                     <p className="text-base text-ink-muted">{t.doctor.with(v.display_name, v.specialty)}</p>
-                    {v.simulated ? <SimulatedBadge label={t.common.simulated} /> : null}
                   </div>
                   <span className={`rounded-full border-2 px-3 py-1 text-base font-bold ${STATUS_STYLE[v.status]}`}>
                     {t.doctor.visitStatus[v.status]}
