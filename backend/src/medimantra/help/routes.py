@@ -248,3 +248,26 @@ def get_relay(relay_id: UUID, actor: Actor = Depends(current_actor)):
         if not r:
             raise not_found()
     return {"relay": relay_view(r, r["contact_name"])}
+
+
+
+@router.post("/relays/{relay_id}/announce")
+def announce_relay(relay_id: UUID, actor: Actor = Depends(current_actor)):
+    """The finished call's outcome as a short spoken sentence for the patient
+    ("Ravi is on the way. He said: …"), through the private speech path."""
+    from ..voice import replies
+    from ..voice.service import store_turn
+
+    with actor_tx(actor.account_id) as cur:
+        p = own_profile(cur, actor)
+        cur.execute("select r.*, c.name as contact_name from help_relays r join help_contacts c on c.id = r.contact_id"
+                    " where r.id = %s and r.patient_id = %s", (relay_id, p["id"]))
+        r = cur.fetchone()
+        if not r:
+            raise not_found()
+        if r["state"] not in ("responded", "no_answer", "failed", "answered"):
+            raise conflict("relay_in_progress")
+        name = r["contact_name"].split(" (")[0]
+        text = replies.relay_text(p["locale"], r["state"], r["response_status"], name, r["response_text"])
+        turn_id = store_turn(cur, actor.account_id, p["id"], p["locale"], text)
+    return {"display_text": text, "speech_url": f"/v2/voice/turns/{turn_id}/speech"}

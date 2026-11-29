@@ -199,3 +199,19 @@ def test_unsigned_trial_requests_must_match_our_exact_call(make_user, run_jobs, 
         assert script(AccountSid=ours, CallSid="CA" + "7" * 32).status_code == 403  # wrong destination
     finally:
         tc.client = real
+
+
+
+def test_finished_call_is_announced_aloud(make_user, run_jobs, owner):
+    u = make_user(name="Kamala")
+    add_contact(u)
+    rid = confirm(u, turn(u, "Call Ravi, I fell down")["proposal"]["id"])["relay"]["id"]
+    assert u.post(f"/v2/help/relays/{rid}/announce").json()["error"]["code"] == "relay_in_progress"
+    run_jobs(["relay_call"])
+    owner.execute("update outbox set available_at = now() where kind = 'relay_simulate'")
+    run_jobs(["relay_simulate"])
+    a = u.post(f"/v2/help/relays/{rid}/announce").json()
+    assert a["display_text"] == "Ravi is on the way. They said: Okay, I'm on my way."
+    speech = u.get(a["speech_url"])
+    assert speech.status_code == 200 and speech.headers["content-type"] == "audio/mpeg"
+    assert make_user(name="Other").post(f"/v2/help/relays/{rid}/announce").status_code == 404

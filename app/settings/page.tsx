@@ -11,13 +11,14 @@ export default async function SettingsPage() {
     getDisplay(),
     isPatient ? apiGet<{ contacts: HelpContact[] }>("/v2/help/contacts") : null,
   ]);
-  const contact = help?.contacts.find((c) => c.auto_contact) ?? help?.contacts[0] ?? null;
+  // Automatic contact first, then the rest in the order added.
+  const contacts = [...(help?.contacts ?? [])].sort((a, b) => Number(b.auto_contact) - Number(a.auto_contact));
   return (
     <>
       <PageHeader title={t.settings.title} subtitle={me.account.email ? t.settings.account(me.account.email) : undefined} />
       <SettingsClient
         isPatient={isPatient}
-        helpContact={contact}
+        helpContacts={contacts}
         initial={{
           ...display,
           voiceSpeed: me.profile?.voice_speed ?? "slow",

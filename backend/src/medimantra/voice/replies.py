@@ -160,3 +160,31 @@ def fmt_readings(readings: list[dict], locale: str) -> str:
             part += f" ({names[r['context']]})"
         parts.append(part)
     return ", ".join(parts)
+
+
+# What the patient hears when a relay call ends ("Ravi is on the way").
+RELAY = {
+    "en": {"on_the_way": "{name} is on the way.", "getting_ready": "{name} is getting ready to come.",
+           "will_call": "{name} will call you.", "cannot_come": "{name} can't come right now.", "other": "{name} replied.",
+           "said": "They said: {text}", "no_answer": "{name} didn't answer. Try someone else, or call 112.",
+           "failed": "The call to {name} could not be placed. Please try calling directly.",
+           "answered": "{name} heard your message but didn't say anything back."},
+    "hi": {"on_the_way": "{name} आ रहे हैं।", "getting_ready": "{name} आने की तैयारी कर रहे हैं।",
+           "will_call": "{name} आपको कॉल करेंगे।", "cannot_come": "{name} अभी नहीं आ सकते।", "other": "{name} ने जवाब दिया।",
+           "said": "उन्होंने कहा: {text}", "no_answer": "{name} ने फ़ोन नहीं उठाया। किसी और को कॉल करें, या 112 पर कॉल करें।",
+           "failed": "{name} को कॉल नहीं हो सकी। सीधे कॉल करके देखें।",
+           "answered": "{name} ने आपका संदेश सुना, पर कुछ जवाब नहीं दिया।"},
+    "te": {"on_the_way": "{name} వస్తున్నారు.", "getting_ready": "{name} రావడానికి సిద్ధమవుతున్నారు.",
+           "will_call": "{name} మీకు కాల్ చేస్తారు.", "cannot_come": "{name} ఇప్పుడు రాలేరు.", "other": "{name} జవాబు ఇచ్చారు.",
+           "said": "వారు చెప్పారు: {text}", "no_answer": "{name} ఫోన్ ఎత్తలేదు. వేరొకరికి కాల్ చేయండి, లేదా 112కి కాల్ చేయండి.",
+           "failed": "{name}కి కాల్ కుదరలేదు. నేరుగా కాల్ చేసి చూడండి.",
+           "answered": "{name} మీ సందేశం విన్నారు, కానీ జవాబు చెప్పలేదు."},
+}
+
+
+def relay_text(locale: str, state: str, status: str | None, name: str, said: str | None) -> str:
+    t = RELAY.get(locale, RELAY["en"])
+    if state == "responded":
+        out = t[status or "other"].format(name=name)
+        return f"{out} {t['said'].format(text=said)}" if said else out
+    return t.get(state, t["failed"]).format(name=name)

@@ -282,7 +282,8 @@ export function HelpClient({ initialContacts, simulated, autoStart = false, webC
               e.preventDefault();
               void addContact(e.currentTarget);
             }}
-            className="flex flex-col gap-4 rounded-2xl bg-surface-muted p-5"
+            id="add-contact"
+            className="flex scroll-mt-24 flex-col gap-4 rounded-2xl bg-surface-muted p-5"
           >
             <h3 className="text-xl font-bold">{t.help.addContact}</h3>
             <div className="grid gap-4 md:grid-cols-2">

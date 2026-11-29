@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Download } from "lucide-react";
+import { Download, UserPlus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { LANGUAGE_LABELS } from "@/lib/format";
@@ -35,10 +35,11 @@ function maskPhone(p: string) {
  * their profile; family members and clinicians keep display choices in
  * cookies. Changes apply immediately.
  */
-export function SettingsClient({ isPatient, initial, helpContact }: {
+export function SettingsClient({ isPatient, initial, helpContacts }: {
   isPatient: boolean;
   initial: Prefs;
-  helpContact: HelpContact | null;
+  /** The patient's saved help contacts, automatic one first. */
+  helpContacts: HelpContact[];
 }) {
   const t = useT();
   const router = useRouter();
@@ -117,11 +118,25 @@ export function SettingsClient({ isPatient, initial, helpContact }: {
               <span className={label}>{t.v3.settings.reminders}</span>
               <Toggle label={t.v3.settings.reminders} checked={prefs.reminders} onChange={(v) => save({ reminders: v })} />
             </div>
-            <div className={row}>
+            <div className={`${row} !items-start`}>
               <span className={label}>{t.v3.settings.helpContact}</span>
-              <Link href="/help" className="inline-flex min-h-11 items-center text-xl text-ink hover:text-accent">
-                {helpContact ? `${helpContact.name} · ${maskPhone(helpContact.phone)}` : t.v3.settings.noContact}
-              </Link>
+              <div className="flex flex-col items-end gap-2 text-right">
+                {helpContacts.length ? (
+                  helpContacts.map((c) => (
+                    <Link key={c.id} href="/help#contacts-title" className="inline-flex min-h-11 items-center text-xl text-ink hover:text-accent">
+                      {c.name} · {maskPhone(c.phone)}
+                    </Link>
+                  ))
+                ) : (
+                  <span className="text-xl text-ink-muted">{t.v3.settings.noContact}</span>
+                )}
+                {helpContacts.length < 5 ? (
+                  <Link href="/help#add-contact" className={`${btn.secondary} min-h-12 px-5 text-lg`}>
+                    <UserPlus aria-hidden="true" className="size-5" />
+                    {t.help.addContact}
+                  </Link>
+                ) : null}
+              </div>
             </div>
           </>
         ) : null}

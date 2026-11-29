@@ -4,12 +4,42 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Clock, PhoneCall, PhoneMissed, PhoneOff } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Relay } from "@/lib/types";
-import { useT } from "@/components/i18n-provider";
+import { useLanguage, useT } from "@/components/i18n-provider";
+import { LOCALES } from "@/lib/format";
 import { Chip, LiveRegion, Spinner } from "@/components/ui";
 
 const ACTIVE = new Set(["queued", "calling", "answered"]);
 const POLL_MS = 2500;
 const POLL_FOR_MS = 4 * 60 * 1000;
+const FINAL = new Set(["responded", "no_answer", "failed"]);
+// One announcement per call per page, even when the pop-up and Home both show it.
+const announced = new Set<string>();
+
+/** Say how the call ended, aloud: server speech first, the browser's voice if that fails. */
+async function announce(relayId: string, lang: string) {
+  if (announced.has(relayId)) return;
+  announced.add(relayId);
+  let text = "";
+  try {
+    const a = await api<{ display_text: string; speech_url: string }>(`/v2/help/relays/${relayId}/announce`, { method: "POST" });
+    text = a.display_text;
+    const res = await fetch(a.speech_url, { credentials: "same-origin", cache: "no-store" });
+    const blob = res.ok ? await res.blob() : null;
+    if (!blob || blob.size === 0) throw new Error("no audio");
+    const audio = new Audio(URL.createObjectURL(blob));
+    await audio.play();
+  } catch {
+    try {
+      if (text && "speechSynthesis" in window) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = lang;
+        window.speechSynthesis.speak(u);
+      }
+    } catch {
+      // The same words are on screen.
+    }
+  }
+}
 
 /**
  * A call MediMantra is making for the patient ("Call Ravi, I'm having a
@@ -18,6 +48,7 @@ const POLL_FOR_MS = 4 * 60 * 1000;
  */
 export function RelayStatus({ initial, compact = false }: { initial: Relay; compact?: boolean }) {
   const t = useT();
+  const lang = useLanguage();
   const r = t.v3.relay;
   const [relay, setRelay] = useState(initial);
   // Answered but silent for a while: they heard the message, no reply came.
@@ -33,13 +64,15 @@ export function RelayStatus({ initial, compact = false }: { initial: Relay; comp
       try {
         const res = await api<{ relay: Relay }>(`/v2/help/relays/${initial.id}`);
         setRelay(res.relay);
+        // The call just finished while the patient watched: say the outcome aloud.
+        if (FINAL.has(res.relay.state)) void announce(initial.id, LOCALES[lang]);
         setQuiet(res.relay.state === "answered" && Date.now() - new Date(res.relay.updated_at).getTime() > 90_000);
       } catch {
         // Keep the last known state; the next poll may succeed.
       }
     }, POLL_MS);
     return () => clearInterval(id);
-  }, [live, initial.id, initial.created_at]);
+  }, [live, initial.id, initial.created_at, lang]);
 
   const headline =
     relay.state === "responded" && relay.response_status
