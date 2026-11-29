@@ -16,7 +16,7 @@ from ..config import settings
 from ..db import actor_tx, audit, enqueue
 from ..errors import APIError, conflict, not_found
 from ..identity.service import Actor, current_actor
-from ..providers import connect
+from ..providers import calls, connect, twilio_calls
 from ..ratelimit import client as redis_client
 from ..ratelimit import limit
 
@@ -24,8 +24,8 @@ router = APIRouter(prefix="/v2/help", tags=["help"])
 
 
 def calls_simulated() -> bool:
-    """Calls are simulated unless a real call provider (Amazon Connect) is configured."""
-    return settings().providers_simulated and not connect.enabled()
+    """Calls are simulated unless a real call provider (Twilio or Amazon Connect) is configured."""
+    return settings().providers_simulated and not calls.real()
 
 
 class ContactIn(BaseModel):
@@ -44,7 +44,7 @@ def list_contacts(actor: Actor = Depends(current_actor)):
         p = own_profile(cur, actor)
         cur.execute("select * from help_contacts where patient_id = %s order by created_at", (p["id"],))
         return {"contacts": [_contact_view(c) for c in cur.fetchall()], "simulated": calls_simulated(),
-                "web_calling": connect.enabled() and bool(settings().connect_web_flow_id)}
+                "web_calling": calls.web_enabled()}
 
 
 @router.post("/contacts", status_code=201)
@@ -60,7 +60,7 @@ def add_contact(body: ContactIn, actor: Actor = Depends(current_actor)):
         # confirms it. A connected pilot verifies by a provider check instead.
         cur.execute(
             "insert into help_contacts (patient_id, name, phone, auto_contact, verified) values (%s,%s,%s,%s,%s) returning *",
-            (p["id"], body.name.strip(), body.phone.strip(), body.auto_contact, settings().providers_simulated or connect.enabled()),
+            (p["id"], body.name.strip(), body.phone.strip(), body.auto_contact, settings().providers_simulated or calls.real()),
         )
         c = cur.fetchone()
         audit(cur, actor.account_id, p["id"], "help_contact.create", "help_contact", c["id"])
@@ -173,7 +173,7 @@ class WebCallIn(BaseModel):
 
 @router.post("/web-calls", status_code=201)
 def start_web_call(body: WebCallIn, actor: Actor = Depends(current_actor), idempotency_key: str | None = Header(default=None)):
-    if not (connect.enabled() and settings().connect_web_flow_id):
+    if not calls.web_enabled():
         raise APIError(503, "web_call_unavailable", detail={"native_call": True})
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
@@ -185,6 +185,10 @@ def start_web_call(body: WebCallIn, actor: Actor = Depends(current_actor), idemp
         if key.existing:
             return key.existing
         limit(actor.account_id, "web_call", settings().web_calls_per_hour, 3600)
+        if calls.provider() == "twilio":
+            # The browser dials through Twilio; our webhook picks the number.
+            return key.store({"provider": "twilio", "token": twilio_calls.access_token(actor.account_id),
+                              "params": {"contact_id": str(c["id"])}, "recipient": {"name": c["name"]}})
         try:
             call = connect.start_web_call(key.key, p["display_name"], c["name"], c["phone"])
         except APIError:
@@ -194,7 +198,7 @@ def start_web_call(body: WebCallIn, actor: Actor = Depends(current_actor), idemp
         audit(cur, actor.account_id, p["id"], "help.web_call", "help_contact", c["id"])
         # Remember who owns the call, so only they can hang it up.
         redis_client().set(f"webcall:{call['contact_id']}", str(actor.account_id), ex=WEB_CALL_TTL)
-        return key.store({"call": call, "recipient": {"name": c["name"]}})
+        return key.store({"provider": "connect", "call": call, "recipient": {"name": c["name"]}})
 
 
 @router.post("/web-calls/{contact_id}/end")

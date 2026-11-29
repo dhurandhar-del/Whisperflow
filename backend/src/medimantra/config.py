@@ -64,6 +64,14 @@ class Settings(BaseSettings):
     connect_alert_flow_id: str = ""  # outbound flow: play the help message
     connect_source_number: str = ""  # E.164 number claimed in the instance, used as caller ID
     web_calls_per_hour: int = 10
+    # Twilio (call_provider = "twilio"); see docs/v3/twilio.md.
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""  # REST calls and webhook signature checks
+    twilio_api_key_sid: str = ""  # signs browser Access Tokens
+    twilio_api_key_secret: str = ""
+    twilio_twiml_app_sid: str = ""  # its Voice URL is twilio_voice_url
+    twilio_caller_id: str = ""  # a Twilio number (E.164)
+    twilio_voice_url: str = ""  # exactly as set in the TwiML App, for signature checks
     webhook_secret: str = "dev-webhook-secret-change-me"
 
     # Limits

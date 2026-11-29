@@ -8,7 +8,12 @@ import { useT } from "@/components/i18n-provider";
 import { LiveRegion, Notice, Spinner, btn } from "@/components/ui";
 
 type ConnectionData = { Meeting: Record<string, unknown>; Attendee: Record<string, unknown> };
-type StartResponse = { call: { contact_id: string; connection_data: ConnectionData }; recipient: { name: string } };
+type StartResponse =
+  | { provider: "connect"; call: { contact_id: string; connection_data: ConnectionData }; recipient: { name: string } }
+  | { provider: "twilio"; token: string; params: Record<string, string>; recipient: { name: string } };
+
+/** A live call, whichever provider placed it. */
+type Live = { hangUp: () => void; mute: (on: boolean) => void };
 type Phase = "idle" | "starting" | "connecting" | "live" | "ended" | "error";
 
 /** The parts of the Chime meeting session this component uses. */
@@ -29,10 +34,11 @@ type Session = {
 const fmt = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
 /**
- * Call a help contact from this browser, with no phone: Amazon Connect
- * starts the call and forwards it to the contact's phone; this page joins
- * the audio with the Chime SDK (loaded only when a call starts). The
- * server picks the number from the patient's saved contacts.
+ * Call a help contact from this browser, with no phone. With Twilio the
+ * browser dials through the Voice SDK and our webhook connects it to the
+ * contact's phone; with Amazon Connect the page joins the call's audio
+ * through the Chime SDK. Either SDK loads only when a call starts, and the
+ * server always picks the number from the patient's saved contacts.
  */
 export function WebCall({ contactId, name, className = "" }: { contactId: string; name: string; className?: string }) {
   const t = useT();
@@ -42,6 +48,7 @@ export function WebCall({ contactId, name, className = "" }: { contactId: string
   const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const session = useRef<Session | null>(null);
+  const live = useRef<Live | null>(null);
   const callId = useRef<string | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const key = useRef(newKey());
@@ -55,6 +62,7 @@ export function WebCall({ contactId, name, className = "" }: { contactId: string
   // Leaving the page ends the call.
   useEffect(
     () => () => {
+      live.current?.hangUp();
       session.current?.audioVideo.stop();
       if (callId.current) void api(`/v2/help/web-calls/${callId.current}/end`, { method: "POST" }).catch(() => null);
     },
@@ -75,8 +83,35 @@ export function WebCall({ contactId, name, className = "" }: { contactId: string
       }
       probe.getTracks().forEach((tr) => tr.stop());
       const res = await api<StartResponse>("/v2/help/web-calls", { json: { contact_id: contactId }, key: key.current });
-      callId.current = res.call.contact_id;
       setPhase("connecting");
+      if (res.provider === "twilio") {
+        // Twilio: the browser dials; our webhook decides the number.
+        const { Device } = await import("@twilio/voice-sdk");
+        const device = new Device(res.token, { closeProtection: true });
+        const call = await device.connect({ params: res.params });
+        const done = () => {
+          device.destroy();
+          live.current = null;
+          key.current = newKey();
+        };
+        live.current = { hangUp: () => call.disconnect(), mute: (on) => call.mute(on) };
+        call.on("accept", () => setPhase("live"));
+        call.on("disconnect", () => {
+          setPhase("ended");
+          done();
+        });
+        call.on("cancel", () => {
+          setPhase("ended");
+          done();
+        });
+        call.on("error", () => {
+          setPhase("error");
+          setError(t.v3.errors.web_call_unavailable);
+          done();
+        });
+        return;
+      }
+      callId.current = res.call.contact_id;
       const chime = await import("amazon-chime-sdk-js");
       const logger = new chime.ConsoleLogger("medimantra-call", chime.LogLevel.WARN);
       const config = new chime.MeetingSessionConfiguration(
@@ -105,6 +140,13 @@ export function WebCall({ contactId, name, className = "" }: { contactId: string
   }
 
   async function hangUp() {
+    if (live.current) {
+      live.current.hangUp();
+      live.current = null;
+      setPhase("ended");
+      key.current = newKey();
+      return;
+    }
     const id = callId.current;
     session.current?.audioVideo.stop();
     await session.current?.audioVideo.stopAudioInput().catch(() => null);
@@ -116,6 +158,11 @@ export function WebCall({ contactId, name, className = "" }: { contactId: string
   }
 
   function toggleMute() {
+    if (live.current) {
+      live.current.mute(!muted);
+      setMuted(!muted);
+      return;
+    }
     const s = session.current;
     if (!s) return;
     if (muted) s.audioVideo.realtimeUnmuteLocalAudio();

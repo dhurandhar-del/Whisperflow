@@ -21,6 +21,7 @@ from .db import close_pools
 from .errors import APIError, api_error_handler
 from .health.routes import router as health_router
 from .help.routes import router as help_router
+from .help.twilio_webhook import router as twilio_router
 from .identity import emulator
 from .identity.routes import router as identity_router
 from .memory.routes import router as notes_router
@@ -136,7 +137,7 @@ def readyz():
 
 
 for r in (identity_router, schedules_router, notes_router, vitals_router, health_router, access_router, visits_router,
-          clinician_router, help_router, voice_router, webhooks_router):
+          clinician_router, help_router, twilio_router, voice_router, webhooks_router):
     app.include_router(r)
 
 if settings().idp_emulator and settings().env != "production":

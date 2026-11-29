@@ -1,5 +1,7 @@
 # Calling through Amazon Connect
 
+> **Note:** AWS accounts registered in India (AISPL) cannot create Amazon Connect instances. Use [Twilio](twilio.md) instead. This adapter remains for accounts under Amazon Web Services Inc.
+
 MediMantra places two kinds of call through Amazon Connect. Until Connect is configured, both stay simulated.
 
 | Call | Who starts it | What happens |

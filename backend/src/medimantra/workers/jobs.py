@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from ..db import enqueue, worker_tx
-from ..providers import connect, simulated
+from ..providers import calls, connect, simulated
 from ..providers.models import model_provider
 from ..schedules import logic
 
@@ -197,13 +197,13 @@ def help_dispatch(payload: dict) -> None:
                     " where c.id = %s", (claimed["contact_id"],))
         row = cur.fetchone()
         phone = row["phone"]
-    if connect.enabled():
+    if calls.real():
         # Ringing: the attempt stays "dispatching" until Connect reports the
         # callee connected or the call ended (help_reconcile).
         try:
-            out = connect.place_alert_call(attempt_id, phone, row["display_name"])
+            out = calls.place_alert_call(attempt_id, phone, row["display_name"])
         except Exception as e:  # noqa: BLE001
-            log.warning("connect alert call failed: %s", type(e).__name__)
+            log.warning("alert call failed: %s", type(e).__name__)
             out = connect.Outcome("unknown", "")
         with worker_tx() as cur:
             cur.execute("update help_attempts set provider_ref = %s, updated_at = now() where id = %s and state = 'dispatching'",
@@ -233,13 +233,13 @@ def help_dispatch(payload: dict) -> None:
 
 
 def help_reconcile(payload: dict) -> None:
-    """Read an alert call's real outcome from Connect. Retries (with backoff)
+    """Read an alert call's real outcome from the call provider. Retries (with backoff)
     while it rings; if it never resolves the job goes to review and the
     attempt stays 'unknown' — never reported as connected."""
     try:
-        status = connect.call_outcome(payload["contact_id"])
+        status = calls.call_outcome(payload["contact_id"])
     except Exception as e:  # noqa: BLE001
-        log.warning("connect describe failed: %s", type(e).__name__)
+        log.warning("call status check failed: %s", type(e).__name__)
         status = "unknown"
     with worker_tx() as cur:
         if status in ("connected", "failed"):
