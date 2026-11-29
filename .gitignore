@@ -43,3 +43,9 @@ next-env.d.ts
 
 .vercel
 .env*
+
+backend/.env
+backend/.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

@@ -28,6 +28,7 @@
   --color-line: #cbdedb;
   --color-accent: var(--color-teal-700);
   --color-accent-ink: #ffffff;
+  --color-accent-soft: #e3f4f1;
   /* Status colours. Each strong colour is >=4.5:1 on white and on its own
      soft tint, so text stays readable inside the banners and badges. */
   --color-danger: #a6241c;
@@ -45,6 +46,8 @@
   --color-chart-missed: #a6241c;
   --color-chart-skipped: #7a8a87;
   --color-chart-upcoming: #a9ddd7;
+  /* "No entry yet" is amber, not red: it is not a confirmed missed dose. */
+  --color-chart-noentry: #b45309;
 
   /* 18px base. Tailwind's text-base therefore reads as 18px and the
      rest of the scale steps up from there. */
@@ -69,6 +72,15 @@
   font-size: 18px;
 }
 
+/* Text size preference (profile.text_size). Everything is in rem, so the
+   whole interface scales, and browser zoom still works on top. */
+:root[data-text-size="large"] {
+  font-size: 20px;
+}
+:root[data-text-size="xlarge"] {
+  font-size: 23px;
+}
+
 /* High-contrast dark variant. Elderly users often invert their
    display; keep the same contrast guarantees there. */
 @media (prefers-color-scheme: dark) {
@@ -81,6 +93,7 @@
     --color-line: #1e4f4a;
     --color-accent: #74c4bc;
     --color-accent-ink: #042220;
+    --color-accent-soft: #123b38;
     --color-danger: #ff9a8f;
     --color-danger-soft: #3a1512;
     --color-warning: #ffb866;
@@ -91,6 +104,7 @@
     --color-chart-missed: #ff8a7a;
     --color-chart-skipped: #8fa5a1;
     --color-chart-upcoming: #1e4f4a;
+    --color-chart-noentry: #ffb866;
   }
 }
 
@@ -103,6 +117,7 @@
   --color-line: #1e4f4a;
   --color-accent: #74c4bc;
   --color-accent-ink: #042220;
+  --color-accent-soft: #123b38;
   --color-danger: #ff9a8f;
   --color-danger-soft: #3a1512;
   --color-warning: #ffb866;
@@ -113,6 +128,7 @@
   --color-chart-missed: #ff8a7a;
   --color-chart-skipped: #8fa5a1;
   --color-chart-upcoming: #1e4f4a;
+  --color-chart-noentry: #ffb866;
 }
 
 body {
@@ -154,102 +170,81 @@ select {
   min-height: var(--spacing-touch);
 }
 
-/* "Take now": a soft pulsing halo around the next dose. Paired with a text
-   label, so it never carries meaning on its own. */
-@keyframes glow {
-  0%,
-  100% {
-    box-shadow: 0 0 0 3px var(--color-accent), 0 0 12px 2px color-mix(in srgb, var(--color-accent) 35%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 3px var(--color-accent), 0 0 28px 8px color-mix(in srgb, var(--color-accent) 45%, transparent);
+/* Spinners mark real work in progress; the text beside them carries the state. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
 }
-
-.glow {
-  animation: glow 2.4s ease-in-out infinite;
+.spin {
+  animation: spin 1s linear infinite;
 }
 
-/* The scanner beam that sweeps over the photo while it is being read. */
-@keyframes scan-sweep {
-  0% {
-    top: 0%;
-  }
-  50% {
-    top: calc(100% - 4px);
-  }
-  100% {
-    top: 0%;
-  }
-}
-
-.scan-beam {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 4px;
-  background: var(--color-accent);
-  box-shadow: 0 0 18px 6px color-mix(in srgb, var(--color-accent) 55%, transparent);
-  animation: scan-sweep 2.2s ease-in-out infinite;
-}
-
-/* Microphone: a slow "breathing" pulse at rest, expanding rings while
-   listening. The rings sit behind the button and never block it. */
-@keyframes mic-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.04);
-  }
-}
-
+/* Listening indicator: one short expanding ring behind the microphone. */
 @keyframes mic-ring {
   0% {
     transform: scale(1);
-    opacity: 0.55;
+    opacity: 0.5;
   }
   100% {
-    transform: scale(1.6);
+    transform: scale(1.5);
     opacity: 0;
   }
 }
-
-.mic-idle {
-  animation: mic-breathe 3s ease-in-out infinite;
-}
-
 .mic-ring {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
   background: currentColor;
-  animation: mic-ring 1.8s ease-out infinite;
+  animation: mic-ring 1.6s ease-out infinite;
   pointer-events: none;
 }
 
-.mic-ring.delay {
-  animation-delay: 0.9s;
+/* Saved-state transition: a brief fade-in when a change is committed. */
+@keyframes saved-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.saved-in {
+  animation: saved-in 240ms ease-out;
 }
 
+/* Reduced motion: the OS setting or the profile's reduced_motion. Status
+   text always remains; only the movement goes. */
 @media (prefers-reduced-motion: reduce) {
-  /* Keep a static, still-visible state instead of animating. */
-  .mic-ring {
-    opacity: 0.25;
-    transform: scale(1.15);
-  }
-  .glow {
-    box-shadow: 0 0 0 4px var(--color-accent);
-  }
-  .scan-beam {
-    top: 50%;
-  }
-
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  .mic-ring {
+    opacity: 0.25;
+    transform: scale(1.15);
+  }
+}
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+:root[data-reduced-motion="true"] .mic-ring {
+  opacity: 0.25;
+  transform: scale(1.15);
+}
+
+/* Urgent screens carry no decorative motion at all. */
+[data-urgent] *,
+[data-urgent] *::before,
+[data-urgent] *::after {
+  animation: none !important;
+  transition: none !important;
 }

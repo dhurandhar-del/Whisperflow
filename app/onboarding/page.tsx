@@ -1,11 +1,14 @@
-import { redirect } from "next/navigation";
-import { getCurrentSession, getLanguageFast } from "@/lib/current";
-import { OnboardingScreen } from "@/components/onboarding-screen";
+import { getT, requireRole } from "@/lib/api-server";
+import { OnboardingForm } from "@/components/auth/onboarding-form";
+import { PageHeader } from "@/components/ui";
 
 export default async function OnboardingPage() {
-  // Onboarding is a one-time screen: anyone who already has a patient goes
-  // straight to Today.
-  if (await getCurrentSession()) redirect("/");
-
-  return <OnboardingScreen initialLanguage={await getLanguageFast()} />;
+  const me = await requireRole("new");
+  const t = await getT();
+  return (
+    <div className="mx-auto max-w-xl">
+      <PageHeader title={t.onboarding.title} subtitle={t.onboarding.subtitle} />
+      <OnboardingForm defaultName={me.account.display_name} email={me.account.email ?? ""} />
+    </div>
+  );
 }

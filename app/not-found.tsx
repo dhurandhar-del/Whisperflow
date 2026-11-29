@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { SearchX } from "lucide-react";
-import { getT } from "@/lib/current";
+import { getT } from "@/lib/api-server";
 
-// Also what a wrong family share code lands on, hence the hint about codes.
 export default async function NotFound() {
   const t = await getT();
   return (

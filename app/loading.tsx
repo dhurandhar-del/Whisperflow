@@ -1,10 +1,15 @@
-import { getLanguageFast } from "@/lib/current";
+import { cookies } from "next/headers";
 import { getDictionary } from "@/lib/i18n";
-import { LoadingScreen } from "@/components/skeleton";
+import { LANG_COOKIE, asLanguage } from "@/lib/prefs";
+import { Spinner } from "@/components/ui";
 
-// Shown instantly while any screen loads. Language comes from the cookie,
-// never the database, so this can render before the page's data arrives.
+// Shown instantly while a screen loads. Language comes from the cookie, so
+// this renders before any API call returns.
 export default async function Loading() {
-  const t = getDictionary(await getLanguageFast());
-  return <LoadingScreen label={t.common.loading} variant="dashboard" />;
+  const t = getDictionary(asLanguage((await cookies()).get(LANG_COOKIE)?.value) ?? "en");
+  return (
+    <div role="status" className="flex min-h-[40vh] items-center justify-center text-xl text-ink-muted">
+      <Spinner label={t.common.loading} />
+    </div>
+  );
 }

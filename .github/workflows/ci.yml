@@ -6,8 +6,12 @@ on:
   pull_request:
 
 jobs:
-  checks:
+  # Next.js web UI: a thin client of the Python API (backend/).
+  frontend:
     runs-on: ubuntu-latest
+    env:
+      # Rewrites are resolved at build time; no API needs to be running.
+      API_ORIGIN: http://localhost:8000
     steps:
       - uses: actions/checkout@v4
 
@@ -20,10 +24,30 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
+
+  # Python API, workers and Graph RAG against real PostgreSQL (AGE + pgvector)
+  # and Redis, using the offline model provider.
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start PostgreSQL (AGE + pgvector) and Redis
+        working-directory: infra
+        run: docker compose up -d --build --wait db redis
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.9"
+      - run: uv sync --frozen
+      - run: uv run ruff check src tests
+      - run: uv run pytest -q
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-          OPENAI_API_KEY: test
-          SESSION_SECRET: ci-only-placeholder-secret-not-used-anywhere
+          MM_MODEL_PROVIDER: fake
+          MM_EMBEDDING_PROVIDER: hash
+      - name: Build the API image
+        run: docker build -t medimantra-api:ci .
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -33,7 +57,9 @@ jobs:
           fetch-depth: 0
       - name: Fail if a .env file is tracked
         run: |
-          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
-            echo "::error::.env is tracked in git — remove it and rotate the keys."
-            exit 1
-          fi
+          for f in .env backend/.env; do
+            if git ls-files --error-unmatch "$f" >/dev/null 2>&1; then
+              echo "::error::$f is tracked in git — remove it and rotate the keys."
+              exit 1
+            fi
+          done

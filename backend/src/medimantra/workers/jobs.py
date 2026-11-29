@@ -1,0 +1,235 @@
+"""Job handlers. Each runs outside any database transaction while it calls
+a provider, and writes its outcome in a short transaction afterwards."""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import UTC, datetime, timedelta
+
+from psycopg.types.json import Jsonb
+
+from ..db import enqueue, worker_tx
+from ..providers import simulated
+from ..providers.models import model_provider
+from ..schedules import logic
+
+log = logging.getLogger("medimantra.workers")
+
+
+class Hold(Exception):
+    """Outcome unknown and repeating could duplicate an external effect."""
+
+
+class Retry(Exception):
+    pass
+
+
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def prescription_extract(payload: dict) -> None:
+    draft_id = payload["draft_id"]
+    with worker_tx() as cur:
+        cur.execute("select d.status, i.bytes, i.mime_type, d.patient_id from prescription_drafts d"
+                    " left join draft_images i on i.draft_id = d.id where d.id = %s", (draft_id,))
+        row = cur.fetchone()
+    if not row or row["status"] != "processing":
+        return
+    if row["bytes"] is None:
+        _draft_failed(draft_id, "image_expired")
+        return
+    try:
+        result = model_provider().extract_prescription(bytes(row["bytes"]), row["mime_type"])
+    except Exception as e:
+        log.warning("extraction provider failed: %s", type(e).__name__)
+        raise Retry("extraction provider") from e
+    items = []
+    for it in result.get("items", [])[:20]:
+        name = (it.get("medicine_name") or "").strip()[:120]
+        times = sorted({t for t in it.get("times", []) if TIME_RE.match(t)})[:6]
+        if not name:
+            continue
+        uncertain = list(it.get("uncertain_fields") or [])
+        if not times:
+            times, uncertain = ["08:00"], sorted(set(uncertain) | {"times"})
+        items.append({
+            "medicine_name": name, "dose_text": (it.get("dose_text") or "")[:120],
+            "instructions": (it.get("instructions") or "")[:300], "times": times,
+            "duration_days": it.get("duration_days") if isinstance(it.get("duration_days"), int) and it["duration_days"] > 0 else None,
+            "uncertain_fields": uncertain, "start_date": None,
+        })
+    with worker_tx() as cur:
+        if not result.get("readable") or not items:
+            cur.execute(
+                "update prescription_drafts set status = 'failed', error_code = 'unreadable' where id = %s and status = 'processing'",
+                (draft_id,),
+            )
+        else:
+            cur.execute("select * from schedule_items i join schedule_versions v on v.id = i.schedule_version_id"
+                        " where v.patient_id = %s and v.valid_to is null", (row["patient_id"],))
+            warnings = logic.duplicate_warnings(items, cur.fetchall())
+            cur.execute(
+                "update prescription_drafts set status = 'ready', items = %s, warnings = %s, revision = revision + 1"
+                " where id = %s and status = 'processing'",
+                (Jsonb(items), Jsonb(warnings), draft_id),
+            )
+        cur.execute("delete from draft_images where draft_id = %s", (draft_id,))
+
+
+def _draft_failed(draft_id: str, code: str) -> None:
+    with worker_tx() as cur:
+        cur.execute("update prescription_drafts set status = 'failed', error_code = %s where id = %s and status = 'processing'",
+                    (code, draft_id))
+        cur.execute("delete from draft_images where draft_id = %s", (draft_id,))
+
+
+def schedule_projection(payload: dict) -> None:
+    with worker_tx() as cur:
+        cur.execute("select v.*, p.time_zone, p.id as pid from schedule_versions v join patient_profiles p on p.id = v.patient_id"
+                    " where v.id = %s", (payload["schedule_version_id"],))
+        v = cur.fetchone()
+        if not v or v["valid_to"] is not None:
+            return  # superseded: the newer version projects itself
+        cur.execute("select * from schedule_items where schedule_version_id = %s", (v["id"],))
+        items = cur.fetchall()
+        patient = {"id": v["pid"], "time_zone": v["time_zone"]}
+        logic.materialize(cur, patient, items, not_before=max(v["valid_from"], datetime.now(UTC) - timedelta(hours=1)))
+        plan_reminders(cur, v["pid"])
+
+
+def plan_reminders(cur, patient_id) -> None:
+    cur.execute(
+        "select id, due_at from dose_occurrences where patient_id = %s and state = 'pending'"
+        " and due_at between now() and now() + interval '26 hours'",
+        (patient_id,),
+    )
+    for o in cur.fetchall():
+        enqueue(cur, "reminder_deliver", f"remind:{o['id']}", {"occurrence_id": str(o["id"])}, patient_id,
+                delay_seconds=max(0, (o["due_at"] - datetime.now(UTC)).total_seconds()))
+
+
+def reminder_deliver(payload: dict) -> None:
+    with worker_tx() as cur:
+        cur.execute(
+            "select o.*, v.valid_to, p.reminders_enabled from dose_occurrences o join schedule_items i on i.id = o.schedule_item_id"
+            " join schedule_versions v on v.id = i.schedule_version_id join patient_profiles p on p.id = o.patient_id where o.id = %s",
+            (payload["occurrence_id"],),
+        )
+        o = cur.fetchone()
+        if not o:
+            return
+        reason = None
+        if o["valid_to"] is not None or o["state"] == "canceled":
+            reason = "stale_schedule"
+        elif o["state"] != "pending":
+            reason = "already_recorded"
+        elif not o["reminders_enabled"]:
+            reason = "no_consent"
+        elif o["due_at"] < datetime.now(UTC) - timedelta(hours=2):
+            reason = "expired"
+        if reason:
+            cur.execute("insert into notifications (patient_id, occurrence_id, channel, status, reason) values (%s,%s,'push','suppressed',%s)"
+                        " on conflict do nothing", (o["patient_id"], o["id"], reason))
+            return
+    # Minimal content: no medicine name leaves the app in the notification.
+    out = simulated.notify(str(o["patient_id"]), "push", "Time for your medicine")
+    with worker_tx() as cur:
+        cur.execute("insert into notifications (patient_id, occurrence_id, channel, status, simulated) values (%s,%s,'push',%s,true)"
+                    " on conflict do nothing", (o["patient_id"], o["id"], "delivered" if out.status == "delivered" else "failed"))
+
+
+def visit_book(payload: dict) -> None:
+    with worker_tx() as cur:
+        cur.execute("select a.*, s.starts_at from appointments a join visit_slots s on s.id = a.slot_id where a.id = %s",
+                    (payload["appointment_id"],))
+        a = cur.fetchone()
+    if not a or a["status"] != "requested":
+        return
+    out = simulated.book_consultation(str(a["id"]), str(a["starts_at"]))
+    with worker_tx() as cur:
+        if out.status in ("confirmed", "failed"):
+            cur.execute(
+                "update appointments set status = %s, status_rank = 1, provider_ref = %s, updated_at = now()"
+                " where id = %s and status = 'requested'",
+                (out.status, out.provider_ref, a["id"]),
+            )
+            cur.execute("insert into audit_events (patient_id, action, resource_kind, resource_id) values (%s,%s,'appointment',%s)",
+                        (a["patient_id"], f"visit.{out.status}", a["id"]))
+        else:
+            cur.execute("update appointments set provider_ref = %s, updated_at = now() where id = %s and status = 'requested'",
+                        (out.provider_ref, a["id"]))
+            enqueue(cur, "visit_reconcile", f"reconcile:{a['id']}", {"appointment_id": str(a["id"]), "provider_ref": out.provider_ref},
+                    a["patient_id"], delay_seconds=60)
+
+
+def visit_reconcile(payload: dict) -> None:
+    status = simulated.OVERRIDES.get(f"reconcile:{payload['appointment_id']}", simulated.OVERRIDES.get("reconcile", "unknown"))
+    with worker_tx() as cur:
+        cur.execute("select status, created_at from appointments where id = %s", (payload["appointment_id"],))
+        a = cur.fetchone()
+        if not a or a["status"] != "requested":
+            return
+        if status in ("confirmed", "failed"):
+            cur.execute("update appointments set status = %s, status_rank = 1, updated_at = now() where id = %s and status = 'requested'",
+                        (status, payload["appointment_id"]))
+            return
+    raise Retry("booking outcome still unknown")
+
+
+def help_dispatch(payload: dict) -> None:
+    attempt_id = payload["attempt_id"]
+    with worker_tx() as cur:
+        # The atomic claim. A cancel that committed first leaves nothing to claim.
+        cur.execute(
+            "update help_attempts set state = 'dispatching', updated_at = now()"
+            " where id = %s and state = 'scheduled' and cancel_deadline <= now() returning contact_id",
+            (attempt_id,),
+        )
+        claimed = cur.fetchone()
+        if not claimed:
+            cur.execute("select state from help_attempts where id = %s", (attempt_id,))
+            s = cur.fetchone()
+            if s and s["state"] == "scheduled":
+                raise Retry("cancel window still open")
+            return
+        cur.execute("select phone from help_contacts where id = %s", (claimed["contact_id"],))
+        phone = cur.fetchone()["phone"]
+    try:
+        out = simulated.place_call(attempt_id, phone)
+    except Exception:
+        out = simulated.Outcome("unknown", "")
+    with worker_tx() as cur:
+        state = out.status if out.status in ("connected", "failed") else "unknown"
+        cur.execute("update help_attempts set state = %s, provider_ref = %s, updated_at = now() where id = %s and state = 'dispatching'",
+                    (state, out.provider_ref or None, attempt_id))
+        cur.execute("insert into audit_events (action, resource_kind, resource_id) values (%s, 'help_attempt', %s)",
+                    (f"help.{state}", attempt_id))
+    if state == "unknown":
+        # Never silently retry an uncertain urgent call.
+        raise Hold("call outcome unknown")
+
+
+def maintenance(payload: dict) -> None:
+    with worker_tx() as cur:
+        cur.execute("delete from voice_proposals where expires_at < now() - interval '10 minutes'")
+        cur.execute("delete from voice_turns where expires_at < now()")
+        cur.execute("delete from draft_images where expires_at < now()")
+        cur.execute("select v.id, p.id as pid, p.time_zone, v.valid_from from schedule_versions v"
+                    " join patient_profiles p on p.id = v.patient_id where v.valid_to is null")
+        for v in cur.fetchall():
+            cur.execute("select * from schedule_items where schedule_version_id = %s", (v["id"],))
+            logic.materialize(cur, {"id": v["pid"], "time_zone": v["time_zone"]}, cur.fetchall(),
+                              not_before=max(v["valid_from"], datetime.now(UTC) - timedelta(hours=1)))
+            plan_reminders(cur, v["pid"])
+
+
+HANDLERS = {
+    "prescription_extract": prescription_extract,
+    "schedule_projection": schedule_projection,
+    "reminder_deliver": reminder_deliver,
+    "visit_book": visit_book,
+    "visit_reconcile": visit_reconcile,
+    "help_dispatch": help_dispatch,
+    "maintenance": maintenance,
+}

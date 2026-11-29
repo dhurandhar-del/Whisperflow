@@ -1,6 +1,6 @@
 # MediMantra v2 design
 
-Status: proposed design for review, 28 November 2026. These documents do not change the running prototype.
+Status: design written 28 November 2026. Delivery stages 0–3 are implemented on this branch: see [implementation status](implementation.md) for where each part lives and how it was verified.
 
 Reference baseline: [Whisperflow feature/medimantra branch](https://github.com/r-rishit27/Whisperflow/tree/feature/medimantra), local checkout at ec14005.
 
@@ -11,6 +11,7 @@ Reference baseline: [Whisperflow feature/medimantra branch](https://github.com/r
 | [Low-level design](lld.md) | PostgreSQL entities, API contracts, transaction rules, and failure states |
 | [Flow diagrams](flows.md) | Voice, prescription review, Graph RAG, family sharing, consultation, and urgent help |
 | [Technical delivery and operations](technical.md) | Implementation order, data pipelines, rollout, verification, and runbooks |
+| [Implementation status](implementation.md) | What is built, where it lives, test and live verification results, and what remains for the pilot |
 
 Open the [rendered diagram gallery](diagrams/README.md) to view or download all seven SVGs.
 

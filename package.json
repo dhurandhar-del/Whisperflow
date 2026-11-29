@@ -1,21 +1,13 @@
 {
   "name": "medimantra",
   "version": "0.1.0",
-  "description": "Voice-first, multilingual medicine companion for elderly people and their families",
+  "description": "Voice-first, multilingual medicine companion: web UI for the MediMantra v2 API",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
-    "db:migrate": "node --env-file=.env scripts/migrate.mjs",
-    "db:provision": "node --env-file=.env scripts/provision-role.mjs",
-    "db:verify": "node --env-file=.env scripts/verify-db.mjs",
-    "app:verify": "node --env-file=.env scripts/verify-app.mjs",
-    "scan:verify": "node --env-file=.env scripts/verify-scan.mjs",
-    "voice:verify": "node --env-file=.env scripts/verify-voice.mjs",
-    "family:verify": "node --env-file=.env scripts/verify-family.mjs",
-    "i18n:verify": "node --env-file=.env scripts/verify-i18n.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
@@ -29,16 +21,11 @@
   },
   "homepage": "https://github.com/r-rishit27/Whisperflow#readme",
   "dependencies": {
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.117.2",
     "lucide-react": "^1.49.0",
     "next": "^16.3.8",
-    "openai": "^7.27.0",
-    "postgres": "^3.4.9",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "recharts": "^3.10.1",
-    "zod": "^4.6.5"
+    "recharts": "^3.10.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",

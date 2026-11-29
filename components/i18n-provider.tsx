@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import { getDictionary, type Dictionary } from "@/lib/i18n";
-import type { Language } from "@/lib/schema";
+import type { Language } from "@/lib/types";
 
 /**
  * Hands the UI language to client components. Only the language code
@@ -11,13 +11,7 @@ import type { Language } from "@/lib/schema";
  */
 const LanguageContext = createContext<Language>("en");
 
-export function LanguageProvider({
-  language,
-  children,
-}: {
-  language: Language;
-  children: React.ReactNode;
-}) {
+export function LanguageProvider({ language, children }: { language: Language; children: React.ReactNode }) {
   return <LanguageContext.Provider value={language}>{children}</LanguageContext.Provider>;
 }
 
