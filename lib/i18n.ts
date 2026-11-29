@@ -1,4 +1,5 @@
 import type { Language } from "@/lib/types";
+import { V3_DICTIONARIES } from "@/lib/i18n-v3";
 
 /**
  * Every word on screen, in English, Hindi and Telugu.
@@ -15,6 +16,7 @@ import type { Language } from "@/lib/types";
  */
 const en = {
   appName: "MediMantra",
+  v3: V3_DICTIONARIES.en,
   states: {
     errorTitle: "Something went wrong",
     errorBody: "Nothing you saved was lost. Please try again.",
@@ -478,6 +480,7 @@ export type Dictionary = typeof en;
 
 const hi: Dictionary = {
   appName: "MediMantra",
+  v3: V3_DICTIONARIES.hi,
   states: {
     errorTitle: "कुछ गड़बड़ हो गई",
     errorBody: "आपका सहेजा हुआ कुछ भी नहीं खोया। कृपया फिर से कोशिश करें।",
@@ -938,6 +941,7 @@ const hi: Dictionary = {
 
 const te: Dictionary = {
   appName: "MediMantra",
+  v3: V3_DICTIONARIES.te,
   states: {
     errorTitle: "ఏదో పొరపాటు జరిగింది",
     errorBody: "మీరు సేవ్ చేసినది ఏదీ పోలేదు. దయచేసి మళ్లీ ప్రయత్నించండి.",
@@ -1405,6 +1409,6 @@ export function getDictionary(lang: Language): Dictionary {
 /** Localized text for an API error code (or "network"). */
 export function errorText(t: Dictionary, code: string | null | undefined): string {
   if (!code) return t.errors.generic;
-  return t.errors[code] ?? t.errors.generic;
+  return t.errors[code] ?? t.v3.errors[code] ?? t.errors.generic;
 }
 

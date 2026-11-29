@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from ..vitals.parse import parse_readings
+
 P = lambda *xs: re.compile("|".join(xs), re.IGNORECASE)
 
 HELP = P(r"\bhelp\b", r"emergenc", r"ambulance", r"\bcall (my|the)\b", r"\bmadad\b", r"bachao", r"मदद", r"बचाओ",
@@ -77,6 +79,8 @@ def rule_decision(text: str, medicines: list[str]) -> dict | None:
         return base | {"intent": "help"}
     if SAVE_NOTE.search(t):
         return base | {"intent": "save_note", "note_text": strip_note_lead(t), "date_text": t}
+    if parse_readings(t):
+        return base | {"intent": "log_vital"}
     med = medicine_in(t, medicines)
     if FIND_NOTE.search(t) and not TAKEN.search(t):
         return base | {"intent": "find_note", "query": t, "date_text": t}

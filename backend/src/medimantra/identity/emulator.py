@@ -96,3 +96,91 @@ def token(body: TokenRequest):
         raise APIError(404, "not_found")
     subject = subject_for(body.email)
     return {"id_token": issue(subject, body.email, body.name), "token_type": "id_token"}
+
+
+# ---------------------------------------------------------------------
+# Phone + one-time code (emulator only). The design signs patients in with
+# a mobile number. There is no SMS vendor yet, so the emulator returns the
+# code in its response; a managed provider replaces all of this in
+# production. Demo numbers map to the seeded fictional accounts.
+# ---------------------------------------------------------------------
+
+DEMO_PHONES = {
+    "919876543210": ("kamala.demo@example.com", "Kamala Devi"),
+    "919876543211": ("sunita.demo@example.com", "Sunita Sharma"),
+    "919876543212": ("ravi.demo@example.com", "Ravi Kumar"),
+    "919876543213": ("priya.demo@example.com", "Priya Kumar"),
+    "919876543220": ("meera.rao@clinic.example.com", "Dr. Meera Rao"),
+}
+OTP_TTL = 300
+OTP_MAX_TRIES = 5
+
+
+def phone_digits(raw: str) -> str:
+    import re
+
+    d = re.sub(r"\D", "", raw or "")
+    if len(d) == 10 and d[0] in "6789":
+        d = "91" + d
+    if not re.fullmatch(r"91[6-9]\d{9}", d):
+        raise APIError(422, "invalid_phone")
+    return d
+
+
+class PhoneStart(BaseModel):
+    phone: str = Field(min_length=10, max_length=20)
+
+
+class PhoneVerify(PhoneStart):
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+def _enabled() -> None:
+    if settings().env == "production" or not settings().idp_emulator:
+        raise APIError(404, "not_found")
+
+
+@router.post("/phone/start")
+def phone_start(body: PhoneStart):
+    import secrets
+
+    from ..ratelimit import client, limit
+
+    _enabled()
+    digits = phone_digits(body.phone)
+    try:
+        limit(f"phone:{digits}", "otp", 5, 600)
+    except APIError as e:
+        if e.status == 429:
+            raise APIError(429, "otp_rate_limited", retryable=True, detail=e.detail) from e
+        raise
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    client().hset(f"otp:{digits}", mapping={"code": code, "tries": 0})
+    client().expire(f"otp:{digits}", OTP_TTL)
+    # Emulator only: there is no SMS, so the code comes back to the screen.
+    return {"sent": True, "demo_code": code, "expires_in": OTP_TTL}
+
+
+@router.post("/phone/verify")
+def phone_verify(body: PhoneVerify):
+    import hmac
+
+    from ..ratelimit import client
+
+    _enabled()
+    digits = phone_digits(body.phone)
+    key = f"otp:{digits}"
+    stored = client().hgetall(key)
+    if not stored:
+        raise APIError(410, "otp_expired")
+    code = (stored.get(b"code") or stored.get("code") or b"")
+    code = code.decode() if isinstance(code, bytes) else code
+    if not hmac.compare_digest(code, body.code):
+        tries = client().hincrby(key, "tries", 1)
+        if tries >= OTP_MAX_TRIES:
+            client().delete(key)
+            raise APIError(410, "otp_expired")
+        raise APIError(401, "otp_invalid", detail={"tries_left": OTP_MAX_TRIES - tries})
+    client().delete(key)
+    email, name = DEMO_PHONES.get(digits, (f"phone-{digits}@example.com", ""))
+    return {"id_token": issue(subject_for(email), email, name), "token_type": "id_token"}

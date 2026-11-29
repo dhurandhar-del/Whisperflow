@@ -1,70 +1,83 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------
-   MediMantra theme — calm teal on white, tuned for elderly users.
-   Everything here is deliberately large and high contrast:
-   18px base text, >=56px touch targets, visible focus rings.
+   MediMantra "Glass" theme (v3): rose and leaf on a blush page,
+   translucent white cards, Atkinson Hyperlegible for reading and
+   Sora for display. Still tuned for older users: 18px base text,
+   >=56px touch targets, visible focus, every status in words.
+   Token names are shared with v2 so every screen picks them up.
    --------------------------------------------------------------- */
 
 @theme {
-  /* Teal ramp. --color-teal-700 is the action colour: 4.9:1 against
-     white, so white label text on a teal button passes WCAG AA. */
-  --color-teal-50: #f0faf8;
-  --color-teal-100: #d6efeb;
-  --color-teal-200: #a9ddd7;
-  --color-teal-300: #74c4bc;
-  --color-teal-400: #44a79e;
-  --color-teal-500: #1e8a80;
-  --color-teal-600: #137a70;
-  --color-teal-700: #0f766e;
-  --color-teal-800: #0b574f;
-  --color-teal-900: #0b2b2a;
+  --font-sans: var(--font-atkinson), "Atkinson Hyperlegible", "Noto Sans Devanagari", "Noto Sans Telugu", system-ui, sans-serif;
+  --font-display: var(--font-sora), "Sora", var(--font-atkinson), "Noto Sans Devanagari", "Noto Sans Telugu", system-ui, sans-serif;
 
-  /* Semantic tokens used by the components. */
+  /* Page and surfaces. */
+  --color-page: #fff8fa;
   --color-surface: #ffffff;
-  --color-surface-muted: #f2f7f6;
-  --color-ink: #0b2b2a;
-  --color-ink-muted: #3f5c58;
-  --color-line: #cbdedb;
-  --color-accent: var(--color-teal-700);
+  --color-surface-muted: #fcf3f6;
+  --color-glass: rgb(255 255 255 / 0.74);
+  --color-glass-line: rgb(233 195 209 / 0.8);
+  --color-field: #fff7f9;
+  --color-ink: #2a2330;
+  --color-ink-muted: #6b5f68;
+  --color-line: #f1dde4;
+  --color-line-strong: #e9c3d1;
+
+  /* Rose: brand, links, active navigation, focus. 7.0:1 on white. */
+  --color-accent: #9c3560;
   --color-accent-ink: #ffffff;
-  --color-accent-soft: #e3f4f1;
-  /* Status colours. Each strong colour is >=4.5:1 on white and on its own
-     soft tint, so text stays readable inside the banners and badges. */
-  --color-danger: #a6241c;
-  --color-danger-soft: #fdecea;
-  --color-warning: #9a4a00;
+  --color-accent-soft: #fce8ef;
+
+  /* Leaf: the primary action ("I took it", "Yes, record it"). */
+  --color-leaf: #237a4b;
+  --color-leaf-from: #2e9a60;
+  --color-leaf-to: #1f6e43;
+  --color-leaf-ink: #ffffff;
+
+  /* Neutral chip. */
+  --color-chip: #f4eff2;
+  --color-chip-ink: #6b5f68;
+
+  /* Status. Each strong colour is >=4.5:1 on its own soft tint. */
+  --color-danger: #a1352a;
+  --color-danger-soft: #ffe9e4;
+  --color-danger-line: #f3b7a8;
+  --color-warning: #8a4b0f;
   --color-warning-soft: #fff1e0;
-  --color-success: #156b3a;
-  --color-success-soft: #e6f4ea;
+  --color-success: #1c6b40;
+  --color-success-soft: #e3f3ea;
 
-  /* Adherence chart. Validated with the dataviz skill's checker: "taken"
-     is teal, not green, because green vs red is only dE 5.3 apart for
-     red-green colourblind readers (dE 11 with teal; target >= 8). Skipped
-     and upcoming are deliberately quiet; the legend and table carry them. */
-  --color-chart-taken: #0f766e;
-  --color-chart-missed: #a6241c;
-  --color-chart-skipped: #7a8a87;
-  --color-chart-upcoming: #a9ddd7;
-  /* "No entry yet" is amber, not red: it is not a confirmed missed dose. */
-  --color-chart-noentry: #b45309;
+  /* Charts (design palette). "No entry yet" is amber, never red: it is
+     not a confirmed missed dose. Legends and tables carry every series. */
+  --color-chart-taken: #2e9a60;
+  --color-chart-noentry: #f2a65a;
+  --color-chart-skipped: #b9aeb4;
+  --color-chart-upcoming: #f6cfdc;
+  --color-chart-sys: #9c3560;
+  --color-chart-dia: #2e9a60;
+  --color-chart-band: rgb(46 154 96 / 0.12);
+  --color-chart-missed: #a1352a;
 
-  /* 18px base. Tailwind's text-base therefore reads as 18px and the
-     rest of the scale steps up from there. */
+  /* 18px base; the scale steps up from there. */
   --text-base: 1.125rem;
-  --text-base--line-height: 1.6;
-  --text-lg: 1.3125rem;
-  --text-xl: 1.5rem;
-  --text-2xl: 1.875rem;
-  --text-3xl: 2.25rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.25rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 2.125rem;
+  --text-4xl: 2.375rem;
 
-  /* Minimum comfortable hit area, and the height of the tab bar. */
   --spacing-touch: 3.5rem;
-  --spacing-nav: 5.25rem;
-  --spacing-sidebar: 16rem;
+  --spacing-nav: 7.5rem;
 
   --radius-xl: 1rem;
   --radius-2xl: 1.25rem;
+  --radius-3xl: 1.75rem;
+
+  --shadow-glass: 0 12px 32px rgb(156 53 96 / 0.08);
+  --shadow-nav: 0 16px 40px rgb(156 53 96 / 0.16);
+  --shadow-leaf: 0 8px 20px rgb(35 122 75 / 0.25);
 }
 
 :root {
@@ -72,8 +85,8 @@
   font-size: 18px;
 }
 
-/* Text size preference (profile.text_size). Everything is in rem, so the
-   whole interface scales, and browser zoom still works on top. */
+/* Text size preference: Large (default), Larger, Largest. Everything is in
+   rem, so the interface scales and browser zoom still works on top. */
 :root[data-text-size="large"] {
   font-size: 20px;
 }
@@ -81,84 +94,122 @@
   font-size: 23px;
 }
 
-/* High-contrast dark variant. Elderly users often invert their
-   display; keep the same contrast guarantees there. */
+/* Night variant: plum glass on a deep aubergine page, same contrast pairs. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --color-surface: #07201f;
-    --color-surface-muted: #0d2e2c;
-    --color-ink: #f0faf8;
-    --color-ink-muted: #a9ddd7;
-    --color-line: #1e4f4a;
-    --color-accent: #74c4bc;
-    --color-accent-ink: #042220;
-    --color-accent-soft: #123b38;
-    --color-danger: #ff9a8f;
-    --color-danger-soft: #3a1512;
-    --color-warning: #ffb866;
-    --color-warning-soft: #33220d;
-    --color-success: #7fd8a0;
-    --color-success-soft: #0f2e1c;
-    --color-chart-taken: #5fb8c9;
-    --color-chart-missed: #ff8a7a;
-    --color-chart-skipped: #8fa5a1;
-    --color-chart-upcoming: #1e4f4a;
-    --color-chart-noentry: #ffb866;
+    --color-page: #17111a;
+    --color-surface: #221a26;
+    --color-surface-muted: #2b2130;
+    --color-glass: rgb(40 30 45 / 0.78);
+    --color-glass-line: rgb(122 74 98 / 0.55);
+    --color-field: #2b2130;
+    --color-ink: #f7eef3;
+    --color-ink-muted: #cdb9c4;
+    --color-line: #3e2f44;
+    --color-line-strong: #5a4262;
+    --color-accent: #f29bbb;
+    --color-accent-ink: #2a0f1c;
+    --color-accent-soft: #3d2030;
+    --color-leaf: #59c98b;
+    --color-leaf-from: #2e9a60;
+    --color-leaf-to: #1f6e43;
+    --color-chip: #33283a;
+    --color-chip-ink: #e3d3dc;
+    --color-danger: #ffa596;
+    --color-danger-soft: #3d1c18;
+    --color-danger-line: #7a3a30;
+    --color-warning: #ffc27a;
+    --color-warning-soft: #3a2810;
+    --color-success: #8be0b0;
+    --color-success-soft: #173325;
+    --color-chart-upcoming: #5a3346;
+    --color-chart-sys: #f29bbb;
+    --color-chart-dia: #59c98b;
+    --color-chart-band: rgb(89 201 139 / 0.14);
   }
 }
-
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-surface: #07201f;
-  --color-surface-muted: #0d2e2c;
-  --color-ink: #f0faf8;
-  --color-ink-muted: #a9ddd7;
-  --color-line: #1e4f4a;
-  --color-accent: #74c4bc;
-  --color-accent-ink: #042220;
-  --color-accent-soft: #123b38;
-  --color-danger: #ff9a8f;
-  --color-danger-soft: #3a1512;
-  --color-warning: #ffb866;
-  --color-warning-soft: #33220d;
-  --color-success: #7fd8a0;
-  --color-success-soft: #0f2e1c;
-  --color-chart-taken: #5fb8c9;
-  --color-chart-missed: #ff8a7a;
-  --color-chart-skipped: #8fa5a1;
-  --color-chart-upcoming: #1e4f4a;
-  --color-chart-noentry: #ffb866;
+  --color-page: #17111a;
+  --color-surface: #221a26;
+  --color-surface-muted: #2b2130;
+  --color-glass: rgb(40 30 45 / 0.78);
+  --color-glass-line: rgb(122 74 98 / 0.55);
+  --color-field: #2b2130;
+  --color-ink: #f7eef3;
+  --color-ink-muted: #cdb9c4;
+  --color-line: #3e2f44;
+  --color-line-strong: #5a4262;
+  --color-accent: #f29bbb;
+  --color-accent-ink: #2a0f1c;
+  --color-accent-soft: #3d2030;
+  --color-leaf: #59c98b;
+  --color-chip: #33283a;
+  --color-chip-ink: #e3d3dc;
+  --color-danger: #ffa596;
+  --color-danger-soft: #3d1c18;
+  --color-danger-line: #7a3a30;
+  --color-warning: #ffc27a;
+  --color-warning-soft: #3a2810;
+  --color-success: #8be0b0;
+  --color-success-soft: #173325;
+  --color-chart-upcoming: #5a3346;
+  --color-chart-sys: #f29bbb;
+  --color-chart-dia: #59c98b;
+  --color-chart-band: rgb(89 201 139 / 0.14);
 }
 
 body {
-  background-color: var(--color-surface);
+  background-color: var(--color-page);
   color: var(--color-ink);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
-/* Room for the navigation: below on phones (pb-nav on main), beside on
-   desktop. Pages without the nav (sign-in, public family page) need
-   neither. */
-body:not(:has([data-app-nav])) #main {
-  padding-bottom: 3rem;
+h1,
+h2,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
 }
 
-@media (min-width: 1024px) {
-  body:has([data-app-nav]) #main {
-    padding-left: calc(var(--spacing-sidebar) + 2.5rem);
-    padding-right: 2.5rem;
+/* Component classes live in a layer so Tailwind utilities can override them. */
+@layer components {
+/* Glass surfaces. Solid where the system asks for less transparency. */
+  .glass {
+    background: var(--color-glass);
+    border: 1px solid var(--color-glass-line);
+    box-shadow: var(--shadow-glass);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
   }
-  #main {
-    padding-bottom: 3rem;
+  @media (prefers-reduced-transparency: reduce) {
+    .glass {
+      background: var(--color-surface);
+      backdrop-filter: none;
+    }
   }
+  
+  .leaf-gradient {
+    background-image: linear-gradient(135deg, var(--color-leaf-from), var(--color-leaf-to));
+  }
+}
+
+a {
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+/* Room for the floating navigation on every screen that has it. */
+body:not(:has([data-app-nav])) #main {
+  padding-bottom: 3rem;
 }
 
 /* A focus ring that is impossible to miss. */
 *:focus-visible {
   outline: 3px solid var(--color-accent);
   outline-offset: 3px;
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
 }
 
 /* Never shrink tap targets below the comfortable minimum. */
@@ -170,7 +221,98 @@ select {
   min-height: var(--spacing-touch);
 }
 
-/* Spinners mark real work in progress; the text beside them carries the state. */
+/* ---- Motion. Each animation pairs with a real state, and all of it
+   stops under reduced motion and on urgent screens. ---- */
+
+@keyframes mm-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.mm-in {
+  animation: mm-in 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@keyframes mm-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(46 154 96 / 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 20px rgb(46 154 96 / 0);
+  }
+}
+.mm-pulse {
+  animation: mm-pulse 2.2s ease-out infinite;
+}
+
+@keyframes mm-float {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(60px, -40px) scale(1.1);
+  }
+}
+.mm-orb {
+  animation: mm-float 16s ease-in-out infinite;
+}
+
+@keyframes mm-wave {
+  0%,
+  100% {
+    transform: scaleY(0.55);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+.mm-wave {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mm-wave 1.2s ease-in-out infinite;
+}
+
+@keyframes mm-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+.mm-bar {
+  transform-origin: bottom;
+  animation: mm-grow 1s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@keyframes mm-draw {
+  from {
+    stroke-dashoffset: 1200;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.mm-line {
+  stroke-dasharray: 1200;
+  animation: mm-draw 1.8s ease-out both;
+}
+
+@keyframes mm-ring {
+  from {
+    stroke-dashoffset: 440;
+  }
+}
+.mm-ring {
+  animation: mm-ring 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -180,27 +322,6 @@ select {
   animation: spin 1s linear infinite;
 }
 
-/* Listening indicator: one short expanding ring behind the microphone. */
-@keyframes mic-ring {
-  0% {
-    transform: scale(1);
-    opacity: 0.5;
-  }
-  100% {
-    transform: scale(1.5);
-    opacity: 0;
-  }
-}
-.mic-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  background: currentColor;
-  animation: mic-ring 1.6s ease-out infinite;
-  pointer-events: none;
-}
-
-/* Saved-state transition: a brief fade-in when a change is committed. */
 @keyframes saved-in {
   from {
     opacity: 0;
@@ -215,19 +336,17 @@ select {
   animation: saved-in 240ms ease-out;
 }
 
-/* Reduced motion: the OS setting or the profile's reduced_motion. Status
-   text always remains; only the movement goes. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
   }
-  .mic-ring {
-    opacity: 0.25;
-    transform: scale(1.15);
+  .mm-orb {
+    display: none;
   }
 }
 :root[data-reduced-motion="true"] *,
@@ -236,9 +355,8 @@ select {
   animation: none !important;
   transition: none !important;
 }
-:root[data-reduced-motion="true"] .mic-ring {
-  opacity: 0.25;
-  transform: scale(1.15);
+:root[data-reduced-motion="true"] .mm-orb {
+  display: none;
 }
 
 /* Urgent screens carry no decorative motion at all. */

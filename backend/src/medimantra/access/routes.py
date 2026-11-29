@@ -19,14 +19,14 @@ from ..identity.service import Actor, current_actor, hash_token
 
 router = APIRouter(prefix="/v2/family", tags=["access"])
 
-Scope = Literal["doses", "schedule", "notes"]
+Scope = Literal["doses", "schedule", "notes", "vitals"]
 INVITE_TTL = timedelta(days=3)
 
 
 class InviteIn(BaseModel):
     email: EmailStr
     relationship: str = Field(default="", max_length=40)
-    scopes: list[Scope] = Field(min_length=1, max_length=3)
+    scopes: list[Scope] = Field(min_length=1, max_length=4)
 
 
 @router.post("/invites", status_code=201)
@@ -106,6 +106,27 @@ def revoke_grant(grant_id: UUID, actor: Actor = Depends(current_actor)):
             raise not_found()
         audit(cur, actor.account_id, p["id"], "grant.revoke", "grant", grant_id)
     return {"ok": True}
+
+
+class GrantPatch(BaseModel):
+    scopes: list[Scope] = Field(min_length=1, max_length=4)
+
+
+@router.patch("/grants/{grant_id}")
+def change_grant(grant_id: UUID, body: GrantPatch, actor: Actor = Depends(current_actor)):
+    """The patient changes what one person can see. Takes effect on the next read."""
+    with actor_tx(actor.account_id) as cur:
+        p = own_profile(cur, actor)
+        cur.execute(
+            "update grants set scopes = %s where id = %s and patient_id = %s and revoked_at is null"
+            " returning id, scopes, relationship, created_at, mm.account_label(grantee_account) as grantee",
+            (sorted(set(body.scopes)), grant_id, p["id"]),
+        )
+        g = cur.fetchone()
+        if not g:
+            raise not_found()
+        audit(cur, actor.account_id, p["id"], "grant.change", "grant", grant_id)
+    return {"grant": g}
 
 
 @router.delete("/invites/{invite_id}")

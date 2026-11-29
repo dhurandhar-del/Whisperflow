@@ -72,7 +72,8 @@ def _me(actor: Actor) -> dict:
         "role": role,
         "profile": profile and {
             k: profile[k]
-            for k in ("id", "display_name", "locale", "time_zone", "text_size", "reduced_motion", "simplified", "reminders_enabled")
+            for k in ("id", "display_name", "locale", "time_zone", "text_size", "reduced_motion", "simplified",
+                      "reminders_enabled", "voice_speed", "birth_year")
         },
         "shared_with_me": shared,
         "provider": provider,
@@ -117,6 +118,7 @@ class Preferences(BaseModel):
     reduced_motion: bool | None = None
     simplified: bool | None = None
     reminders_enabled: bool | None = None
+    voice_speed: Literal["slow", "normal"] | None = None
 
 
 def _check_tz(tz: str) -> None:
@@ -162,6 +164,8 @@ def export(actor: Actor = Depends(current_actor)):
             "dose_events": "select * from dose_events where patient_id = %s order by created_at",
             "health_notes": "select id, observed_on, body, source, revision, shared_with_family, created_at, updated_at"
                             " from health_notes where patient_id = %s and deleted_at is null order by observed_on",
+            "vital_readings": "select id, kind, value, value2, context, measured_at, source, note_id, created_at"
+                              " from vital_readings where patient_id = %s and deleted_at is null order by measured_at",
             "appointments": "select * from appointments where patient_id = %s",
             "help_contacts": "select id, name, phone, auto_contact, verified from help_contacts where patient_id = %s",
             "grants": "select id, scopes, relationship, created_at, revoked_at from grants where patient_id = %s",

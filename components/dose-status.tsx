@@ -16,18 +16,18 @@ export const STATUS_ICONS = {
 } as const;
 
 const STYLES: Record<DoseStatus, string> = {
-  recorded: "border-success bg-success-soft text-success",
-  skipped: "border-line bg-surface text-ink-muted",
-  upcoming: "border-line bg-surface text-ink-muted",
-  due: "border-accent bg-accent-soft text-accent",
-  overdue: "border-warning bg-warning-soft text-warning",
+  recorded: "bg-success-soft text-success",
+  skipped: "bg-chip text-chip-ink",
+  upcoming: "bg-chip text-chip-ink",
+  due: "bg-danger-soft text-danger",
+  overdue: "bg-warning-soft text-warning",
 };
 
 export function DoseStatusBadge({ status, t }: { status: DoseStatus; t: Dictionary }) {
   const Icon = STATUS_ICONS[status];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border-2 px-3 py-1 text-base font-bold ${STYLES[status]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-base font-bold ${STYLES[status]}`}
     >
       <Icon aria-hidden="true" className="size-5" strokeWidth={2.5} />
       {t.status[status]}

@@ -1,41 +1,41 @@
 import Link from "next/link";
-import { LifeBuoy, Pill, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import type { Dictionary } from "@/lib/i18n";
 import type { Role } from "@/lib/types";
+import { LogoMark, Wordmark } from "@/components/brand";
+import { SignOutButton } from "@/components/auth/sign-out-button";
 
 /**
- * Phone header: app name, an always-visible Get help action for patients,
- * and Settings. Hidden on desktop, where the sidebar carries both.
+ * Glass header from the design: the mark and name (home link), who is
+ * signed in, Settings, and Sign out.
  */
-export function TopBar({ role, t }: { role: Role; t: Dictionary }) {
+export function TopBar({ role, name, t }: { role: Role; name: string; t: Dictionary }) {
   if (role === "new") return null;
+  const home = role === "clinician" ? "/clinician" : "/";
+  const label =
+    role === "family" ? `${name} · ${t.v3.signin.family}` : role === "clinician" ? `${name}` : name;
   return (
-    <div className="mb-5 flex items-center justify-between gap-2 lg:hidden">
-      <Link href="/" className="flex min-h-touch min-w-0 items-center gap-2 text-xl font-bold text-accent">
-        <Pill aria-hidden="true" className="size-7 shrink-0" />
-        {/* The name gives way to Get help on narrow phones and at larger text sizes. */}
-        <span className="sr-only min-[440px]:not-sr-only">{t.appName}</span>
-      </Link>
-      <div className="flex min-w-0 items-center gap-1">
-        {role === "patient" ? (
-          <Link
-            href="/help"
-            className="inline-flex min-h-touch items-center gap-2 min-w-0 rounded-full border-2 border-danger px-4 py-1 text-base leading-tight font-bold text-danger hover:bg-danger-soft"
-          >
-            <LifeBuoy aria-hidden="true" className="size-6 shrink-0" />
-            {t.nav.help}
-          </Link>
-        ) : null}
-        {role === "patient" ? (
+    <header className="glass sticky top-0 z-30 rounded-none border-x-0 border-t-0 shadow-none">
+      <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-3 px-4 py-3 md:px-10 md:py-4">
+        <Link href={home} className="flex min-h-touch items-center gap-3 rounded-xl text-ink no-underline">
+          <LogoMark size={40} />
+          <Wordmark className="text-2xl max-[380px]:sr-only" />
+        </Link>
+        <div className="flex min-w-0 items-center gap-2 md:gap-4">
+          <span className="hidden truncate text-lg text-ink-muted sm:inline">{label}</span>
           <Link
             href="/settings"
             aria-label={t.nav.settings}
-            className="inline-flex size-14 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-surface-muted"
+            className="inline-flex size-12 min-h-12 shrink-0 items-center justify-center rounded-full border-[1.5px] border-line bg-field text-accent hover:bg-accent-soft"
           >
-            <Settings aria-hidden="true" className="size-7" />
+            <Settings aria-hidden="true" className="size-6" />
           </Link>
-        ) : null}
+          <SignOutButton
+            labelClassName="max-sm:sr-only"
+            className="inline-flex min-h-12 shrink-0 items-center gap-2 rounded-full border-[1.5px] border-line bg-field px-3 text-lg font-bold text-accent hover:bg-accent-soft sm:px-4 md:px-5"
+          />
+        </div>
       </div>
-    </div>
+    </header>
   );
 }

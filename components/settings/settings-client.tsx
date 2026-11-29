@@ -1,24 +1,45 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Download } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { LANGUAGE_LABELS } from "@/lib/format";
-import { LANGUAGES, type Language, type TextSize } from "@/lib/types";
+import { LANGUAGES, type HelpContact, type Language, type TextSize, type VoiceSpeed } from "@/lib/types";
 import { LANG_COOKIE, MOTION_COOKIE, TEXT_COOKIE, TEXT_SIZES, applyDisplay, setPrefCookie } from "@/lib/prefs";
 import { useT } from "@/components/i18n-provider";
-import { SignOutButton } from "@/components/auth/sign-out-button";
-import { Card, LiveRegion, Notice, btn } from "@/components/ui";
+import { Card, CardTitle, LiveRegion, Notice, Segmented, Toggle, btn } from "@/components/ui";
 
-type Prefs = { lang: Language; textSize: TextSize; reducedMotion: boolean; simplified: boolean };
+type Prefs = {
+  lang: Language;
+  textSize: TextSize;
+  reducedMotion: boolean;
+  simplified: boolean;
+  voiceSpeed: VoiceSpeed;
+  reminders: boolean;
+};
+
+/** "+91 98765 00210" -> "+91 98xxx xx210": enough to recognise, not to copy. */
+function maskPhone(p: string) {
+  const d = p.replace(/\D/g, "");
+  if (d.length < 6) return p;
+  const local = d.slice(-10);
+  return `+${d.slice(0, d.length - 10) || "91"} ${local.slice(0, 2)}xxx xx${local.slice(-3)}`;
+}
 
 /**
- * Display settings. A patient's are saved to their profile; family members
- * and clinicians keep them in cookies. Changes apply immediately.
+ * Settings from the design: language, text size, voice speed, reminders and
+ * the help contact, then the rarer options. A patient's choices are saved to
+ * their profile; family members and clinicians keep display choices in
+ * cookies. Changes apply immediately.
  */
-export function SettingsClient({ isPatient, initial }: { isPatient: boolean; initial: Prefs }) {
+export function SettingsClient({ isPatient, initial, helpContact }: {
+  isPatient: boolean;
+  initial: Prefs;
+  helpContact: HelpContact | null;
+}) {
   const t = useT();
   const router = useRouter();
   const [prefs, setPrefs] = useState(initial);
@@ -41,6 +62,8 @@ export function SettingsClient({ isPatient, initial }: { isPatient: boolean; ini
             text_size: next.textSize,
             reduced_motion: next.reducedMotion,
             simplified: next.simplified,
+            voice_speed: next.voiceSpeed,
+            reminders_enabled: next.reminders,
           },
         });
       }
@@ -51,75 +74,88 @@ export function SettingsClient({ isPatient, initial }: { isPatient: boolean; ini
     }
   }
 
-  const choice = (active: boolean) =>
-    `flex min-h-touch cursor-pointer items-center justify-center rounded-xl border-2 px-2 text-center text-lg font-semibold has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-accent ${
-      active ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface"
-    }`;
+  const row = "flex flex-wrap items-center justify-between gap-4 border-t-[1.5px] border-line py-5 first:border-t-0 first:pt-0";
+  const label = "text-xl font-bold md:text-[1.222rem]";
 
   return (
     <div className="flex flex-col gap-6">
       <LiveRegion message={msg?.kind === "success" ? msg.text : null} />
-      <Card className="flex flex-col gap-6">
-        <fieldset>
-          <legend className="mb-2 text-xl font-bold">{t.settings.language}</legend>
-          <div className="grid grid-cols-3 gap-2">
-            {LANGUAGES.map((l) => (
-              <label key={l} lang={l} className={choice(prefs.lang === l)}>
-                <input type="radio" name="lang" className="sr-only" checked={prefs.lang === l} onChange={() => save({ lang: l })} />
-                {LANGUAGE_LABELS[l]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend className="mb-2 text-xl font-bold">{t.settings.textSize}</legend>
-          <div className="grid grid-cols-3 gap-2">
-            {TEXT_SIZES.map((s) => (
-              <label key={s} className={choice(prefs.textSize === s)}>
-                <input type="radio" name="size" className="sr-only" checked={prefs.textSize === s} onChange={() => save({ textSize: s })} />
-                {t.textSizes[s]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <label className="flex min-h-touch cursor-pointer items-start gap-3">
-          <input
-            type="checkbox"
-            checked={prefs.reducedMotion}
-            onChange={(e) => save({ reducedMotion: e.target.checked })}
-            className="mt-1 size-7 shrink-0 accent-(--color-accent)"
+      <Card delay={1} className="!gap-0">
+        <div className={row}>
+          <span className={label}>{t.settings.language}</span>
+          <Segmented
+            label={t.settings.language}
+            value={prefs.lang}
+            onChange={(l) => save({ lang: l })}
+            options={LANGUAGES.map((l) => ({ value: l, label: LANGUAGE_LABELS[l], lang: l }))}
           />
+        </div>
+        <div className={row}>
+          <span className={label}>{t.settings.textSize}</span>
+          <Segmented
+            label={t.settings.textSize}
+            value={prefs.textSize}
+            onChange={(s) => save({ textSize: s })}
+            options={TEXT_SIZES.map((s) => ({ value: s, label: t.v3.settings.sizes[s] }))}
+          />
+        </div>
+        {isPatient ? (
+          <>
+            <div className={row}>
+              <span className={label}>{t.v3.settings.voiceSpeed}</span>
+              <Segmented
+                label={t.v3.settings.voiceSpeed}
+                value={prefs.voiceSpeed}
+                onChange={(v) => save({ voiceSpeed: v })}
+                options={[
+                  { value: "slow" as VoiceSpeed, label: t.v3.settings.slow },
+                  { value: "normal" as VoiceSpeed, label: t.v3.settings.normal },
+                ]}
+              />
+            </div>
+            <div className={row}>
+              <span className={label}>{t.v3.settings.reminders}</span>
+              <Toggle label={t.v3.settings.reminders} checked={prefs.reminders} onChange={(v) => save({ reminders: v })} />
+            </div>
+            <div className={row}>
+              <span className={label}>{t.v3.settings.helpContact}</span>
+              <Link href="/help" className="inline-flex min-h-11 items-center text-xl text-ink hover:text-accent">
+                {helpContact ? `${helpContact.name} · ${maskPhone(helpContact.phone)}` : t.v3.settings.noContact}
+              </Link>
+            </div>
+          </>
+        ) : null}
+      </Card>
+      {msg ? <Notice kind={msg.kind}>{msg.text}</Notice> : null}
+
+      <Card delay={2}>
+        <CardTitle>{t.v3.settings.more}</CardTitle>
+        <div className="flex items-center justify-between gap-4">
           <span>
             <span className="block text-lg font-bold">{t.settings.reducedMotion}</span>
             <span className="block text-base text-ink-muted">{t.settings.reducedMotionHint}</span>
           </span>
-        </label>
+          <Toggle label={t.settings.reducedMotion} checked={prefs.reducedMotion} onChange={(v) => save({ reducedMotion: v })} />
+        </div>
         {isPatient ? (
-          <label className="flex min-h-touch cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={prefs.simplified}
-              onChange={(e) => save({ simplified: e.target.checked })}
-              className="mt-1 size-7 shrink-0 accent-(--color-accent)"
-            />
-            <span>
-              <span className="block text-lg font-bold">{t.settings.simplified}</span>
-              <span className="block text-base text-ink-muted">{t.settings.simplifiedHint}</span>
-            </span>
-          </label>
+          <>
+            <div className="flex items-center justify-between gap-4">
+              <span>
+                <span className="block text-lg font-bold">{t.settings.simplified}</span>
+                <span className="block text-base text-ink-muted">{t.settings.simplifiedHint}</span>
+              </span>
+              <Toggle label={t.settings.simplified} checked={prefs.simplified} onChange={(v) => save({ simplified: v })} />
+            </div>
+            <div className="flex flex-col items-start gap-1">
+              <a href="/v2/me/export" download="medimantra-my-data.json" className={btn.secondary}>
+                <Download aria-hidden="true" className="size-6" />
+                {t.settings.export}
+              </a>
+              <p className="text-base text-ink-muted">{t.settings.exportHint}</p>
+            </div>
+          </>
         ) : null}
       </Card>
-      {msg ? <Notice kind={msg.kind}>{msg.text}</Notice> : null}
-      {isPatient ? (
-        <Card className="flex flex-col items-start gap-2">
-          <a href="/v2/me/export" download="medimantra-my-data.json" className={btn.secondary}>
-            <Download aria-hidden="true" className="size-6" />
-            {t.settings.export}
-          </a>
-          <p className="text-base text-ink-muted">{t.settings.exportHint}</p>
-        </Card>
-      ) : null}
-      <SignOutButton />
     </div>
   );
 }

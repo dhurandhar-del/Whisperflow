@@ -16,12 +16,14 @@ from ..memory import dates
 from ..memory.routes import search_notes
 from ..providers.models import INTENTS, model_provider
 from ..schedules import logic
+from ..vitals.parse import parse_readings
 from . import replies
 from .router import rule_decision
 
 log = logging.getLogger("medimantra.voice")
 
-STATIC_KEYS = {"unclear", "no_audio", "help", "visit", "nothing_today", "all_done", "guide_none", "no_match_dose", "stale"}
+STATIC_KEYS = {"unclear", "no_audio", "help", "visit", "nothing_today", "all_done", "guide_none", "no_match_dose", "stale",
+               "vital_unclear"}
 
 
 def reply_locale(text: str, default: str) -> str:
@@ -173,6 +175,23 @@ def propose_note(cur, actor_id, p: dict, d: dict, text: str, loc: str) -> dict:
         "display_text": replies.say(loc, "confirm_note", date=replies.fmt_date(on, loc), text=body),
         "proposal": {**prop, "summary": {"observed_on": on, "body": body, "date_how": how,
                                          "date_label": replies.fmt_date(on, loc)}},
+    }
+
+
+def propose_vital(cur, actor_id, p: dict, text: str, loc: str) -> dict:
+    readings = [r.as_dict() for r in parse_readings(text)]
+    if not readings:
+        return {"intent": "log_vital", "display_text": replies.say(loc, "vital_unclear"), "static_key": "vital_unclear"}
+    tz = ZoneInfo(p["time_zone"])
+    now = datetime.now(tz)
+    label = replies.fmt_readings(readings, loc)
+    prop = new_proposal(cur, actor_id, p["id"], "save_vital", None,
+                        {"readings": readings, "measured_at": now.isoformat()})
+    return {
+        "intent": "log_vital",
+        "display_text": replies.say(loc, "confirm_vital", date=replies.fmt_date(now.date(), loc), readings=label),
+        "proposal": {**prop, "summary": {"readings": readings, "label": label, "measured_at": now,
+                                         "time": replies.fmt_time(now.strftime("%H:%M"), loc)}},
     }
 
 

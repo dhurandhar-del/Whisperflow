@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -22,6 +22,8 @@ from ..ratelimit import client as redis_client
 from ..ratelimit import limit, voice_lease
 from ..retrieval.search import guide_answer
 from ..schedules import logic
+from ..vitals import store as vitals_store
+from ..vitals.parse import Reading
 from . import replies, service
 
 router = APIRouter(prefix="/v2/voice", tags=["voice"])
@@ -113,6 +115,8 @@ def _run_turn(actor: Actor, body: TextTurn, audio: bytes | None, mime: str | Non
             out = service.propose_note(cur, actor.account_id, p, decision, transcript, loc)
         elif intent == "find_note":
             out = service.find_notes(cur, p, decision, transcript, loc)
+        elif intent == "log_vital":
+            out = service.propose_vital(cur, actor.account_id, p, transcript, loc)
         elif intent == "help":
             out = {"intent": "help", "display_text": replies.say(loc, "help"), "navigate": "/help", "static_key": "help"}
         elif intent == "visit":
@@ -143,6 +147,9 @@ def speech(turn_id: UUID, actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         cur.execute("select locale, reply_text from voice_turns where id = %s and expires_at > now()", (turn_id,))
         t = cur.fetchone()
+        cur.execute("select voice_speed from patient_profiles where account_id = %s", (actor.account_id,))
+        prof = cur.fetchone()
+    speed = (prof or {}).get("voice_speed") or "slow"
     if not t:
         raise not_found("speech_expired")
     s = settings()
@@ -151,7 +158,7 @@ def speech(turn_id: UUID, actor: Actor = Depends(current_actor)):
     cache_key = None
     if static:
         h = hashlib.sha256(text.encode()).hexdigest()[:24]
-        cache_key = f"tts:{loc}:{s.tts_voice}:{s.tts_model}:{REPLY_CONTENT_VERSION}:{h}"
+        cache_key = f"tts:{loc}:{s.tts_voice}:{s.tts_model}:{speed}:{REPLY_CONTENT_VERSION}:{h}"
         try:
             cached = redis_client().get(cache_key)
             if cached:
@@ -163,7 +170,7 @@ def speech(turn_id: UUID, actor: Actor = Depends(current_actor)):
     # Pull the first chunk before answering, so a provider failure is a
     # real 503 and the client keeps the text reply.
     try:
-        chunks = model_provider().speak(text, loc)
+        chunks = model_provider().speak(text, loc, speed)
         first = next(chunks)
     except Exception as e:
         log.warning("speech failed: %s", type(e).__name__)
@@ -222,6 +229,16 @@ def confirm(proposal_id: UUID, actor: Actor = Depends(current_actor), idempotenc
             text = replies.say(loc, f"saved_{kind}", name=occ["medicine_name"], time=replies.fmt_time(occ["local_time"], loc))
             out = {"result": "dose_recorded", "occurrence": occ, "event_id": result["event_id"],
                    "undo": {"occurrence_id": occ["id"], "expected_revision": occ["revision"]}}
+        elif prop["action"] == "save_vital":
+            pl = prop["payload"]
+            when = datetime.fromisoformat(pl["measured_at"])
+            saved = [vitals_store.insert_reading(
+                cur, actor.account_id, p, Reading(r["kind"], r["value"], r.get("value2"), r.get("context")), "voice", when)
+                for r in pl["readings"]]
+            for r in saved:
+                audit(cur, actor.account_id, p["id"], "vital.create", "vital_reading", r["id"])
+            text = replies.say(loc, "saved_vital", readings=replies.fmt_readings(pl["readings"], loc))
+            out = {"result": "vital_saved", "readings": saved}
         else:
             pl = prop["payload"]
             cur.execute(
@@ -231,6 +248,7 @@ def confirm(proposal_id: UUID, actor: Actor = Depends(current_actor), idempotenc
             )
             note = cur.fetchone()
             audit(cur, actor.account_id, p["id"], "note.create", "health_note", note["id"])
+            vitals_store.sync_note_readings(cur, actor.account_id, p, note)
             text = replies.say(loc, "saved_note", date=replies.fmt_date(date.fromisoformat(str(note["observed_on"])), loc))
             out = {"result": "note_saved", "note": note}
         turn_id = service.store_turn(cur, actor.account_id, p["id"], loc, text)

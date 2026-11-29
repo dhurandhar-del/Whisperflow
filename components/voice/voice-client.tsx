@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { BookOpen, Check, ChevronRight, Mic, NotebookPen, Send, Square, Undo2, Volume2, X } from "lucide-react";
+import { BookOpen, Check, ChevronRight, HeartPulse, Mic, NotebookPen, Send, Undo2, Volume2, X } from "lucide-react";
 import { api, ApiError, isUncertain, newKey } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { fmtClock, fmtDate } from "@/lib/format";
-import type { ConfirmResult, DoseProposal, NoteProposal, VoiceChoice, VoiceTurn } from "@/lib/types";
+import type { ConfirmResult, DoseProposal, NoteProposal, VitalProposal, VoiceChoice, VoiceTurn } from "@/lib/types";
+import { LogoMark } from "@/components/brand";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { DoseStatusBadge } from "@/components/dose-status";
-import { LiveRegion, Notice, Spinner, btn, field } from "@/components/ui";
+import { Chip, LiveRegion, Notice, Spinner, btn, field } from "@/components/ui";
 
 const MAX_RECORDING_MS = 30_000;
 const MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
@@ -63,6 +64,7 @@ export function VoiceClient() {
   const player = useRef<HTMLAudioElement | null>(null);
   const confirmKeys = useRef(new Map<string, string>());
   const urls = useRef<string[]>([]);
+  const discard = useRef(false);
 
   useEffect(() => {
     if (phase !== "listening") return;
@@ -131,7 +133,7 @@ export function VoiceClient() {
     }
   }
 
-  async function confirm(entry: Entry, proposal: DoseProposal | NoteProposal) {
+  async function confirm(entry: Entry, proposal: DoseProposal | NoteProposal | VitalProposal) {
     const key = confirmKeys.current.get(proposal.id) ?? newKey();
     confirmKeys.current.set(proposal.id, key);
     patch(entry.id, { proposalState: "confirming", proposalError: null });
@@ -196,6 +198,11 @@ export function VoiceClient() {
     };
     rec.onstop = () => {
       stream.getTracks().forEach((tr) => tr.stop());
+      if (discard.current) {
+        discard.current = false;
+        setPhase("idle");
+        return;
+      }
       const blob = new Blob(chunks.current, { type: rec.mimeType || "audio/webm" });
       if (blob.size < 1000) {
         setPhase("idle");
@@ -225,6 +232,16 @@ export function VoiceClient() {
     }
   }
 
+  /** Cancel while listening: stop the microphone and send nothing. */
+  function cancelListening() {
+    if (stopTimer.current) clearTimeout(stopTimer.current);
+    if (recorder.current?.state === "recording") {
+      discard.current = true;
+      recorder.current.stop();
+    }
+    setPhase("idle");
+  }
+
   function submitText(e: React.FormEvent) {
     e.preventDefault();
     const q = text.trim();
@@ -240,44 +257,61 @@ export function VoiceClient() {
     <div className="flex flex-col gap-6">
       <LiveRegion message={announce} />
 
-      <section className="flex flex-col gap-4 rounded-3xl border-2 border-line bg-surface px-4 py-4">
+      <section className="flex flex-col items-center gap-6 py-2 text-center md:gap-7">
         {hasMic ? (
-          <div className="flex flex-col items-center gap-2">
-            <div className={`relative ${listening ? "text-danger" : "text-accent"}`}>
-              {listening ? <span className="mic-ring" aria-hidden="true" /> : null}
+          <>
+            <div className="relative flex size-52 items-center justify-center md:size-64">
+              <svg aria-hidden="true" viewBox="0 0 260 260" className={`absolute inset-0 size-full ${listening ? "spin" : ""}`} style={{ animationDuration: "6s" }}>
+                <circle cx="130" cy="130" r="124" fill="none" stroke="var(--color-line-strong)" strokeWidth="2" strokeDasharray="6 10" />
+              </svg>
               <button
                 type="button"
                 onClick={listening ? stopListening : startListening}
                 disabled={processing}
                 aria-pressed={listening}
-                className={`relative flex size-28 items-center justify-center rounded-full shadow-xl disabled:opacity-60 ${
-                  listening ? "bg-danger text-surface" : "bg-accent text-accent-ink"
-                }`}
+                className={`leaf-gradient relative flex size-36 items-center justify-center gap-2 rounded-full text-leaf-ink shadow-[var(--shadow-leaf)] disabled:opacity-70 md:size-[170px] ${listening ? "mm-pulse" : ""}`}
               >
                 {listening ? (
-                  <Square aria-hidden="true" className="size-12" fill="currentColor" />
+                  [28, 56, 80, 56, 28].map((h, i) => (
+                    <span key={i} aria-hidden="true" className="mm-wave block w-2.5 rounded-md bg-white" style={{ height: h * 0.8, animationDelay: `${i * 0.12}s` }} />
+                  ))
                 ) : processing ? (
-                  <span className="spin inline-block size-12 rounded-full border-4 border-current border-t-transparent" aria-hidden="true" />
+                  <span className="spin inline-block size-14 rounded-full border-4 border-white border-t-transparent" aria-hidden="true" />
                 ) : (
-                  <Mic aria-hidden="true" className="size-14" />
+                  <Mic aria-hidden="true" className="size-16" strokeWidth={2} />
                 )}
                 <span className="sr-only">{listening ? t.voice.tapWhenDone : t.voice.tapToSpeak}</span>
               </button>
             </div>
-            <p className="text-xl font-bold" aria-hidden="true">
-              {listening ? t.voice.listening(seconds) : processing ? t.voice.processing : t.voice.tapToSpeak}
-            </p>
-            {listening ? <p className="text-base text-ink-muted">{t.voice.tapWhenDone}</p> : null}
-          </div>
+            <div aria-hidden="true">
+              <p className="font-display text-3xl font-semibold md:text-4xl">
+                {listening ? t.v3.voice.listening : processing ? t.voice.processing : t.v3.voice.tap}
+              </p>
+              <p className="mt-2 text-xl text-ink-muted md:text-[1.222rem]">
+                {listening ? `${t.v3.voice.speakHint} · ${seconds}s` : t.v3.voice.speakHint}
+              </p>
+            </div>
+            {listening ? (
+              <div className="flex flex-wrap justify-center gap-4">
+                <button type="button" onClick={stopListening} className={btn.primary}>
+                  <Check aria-hidden="true" className="size-6" strokeWidth={3} />
+                  {t.common.done}
+                </button>
+                <button type="button" onClick={cancelListening} className={btn.secondary}>
+                  {t.common.cancel}
+                </button>
+              </div>
+            ) : null}
+          </>
         ) : (
           <Notice kind="info">{t.voice.micUnavailable}</Notice>
         )}
         {micError ? <Notice kind="error">{micError}</Notice> : null}
-        <form onSubmit={submitText} className="flex flex-col gap-2">
-          <label htmlFor="voice-text" className="text-lg font-semibold">
+        <form onSubmit={submitText} className="flex w-full max-w-2xl flex-col gap-2 text-left">
+          <label htmlFor="voice-text" className="text-lg font-bold">
             {t.voice.typeLabel}
           </label>
-          <div className="flex gap-2">
+          <div className="flex gap-3">
             <input
               id="voice-text"
               value={text}
@@ -287,7 +321,7 @@ export function VoiceClient() {
               className={field.input}
               autoComplete="off"
             />
-            <button type="submit" className={btn.primary} disabled={phase !== "idle" || !text.trim()}>
+            <button type="submit" className={`${btn.primary} shrink-0 px-5`} disabled={phase !== "idle" || !text.trim()}>
               <Send aria-hidden="true" className="size-6" />
               <span className="sr-only sm:not-sr-only">{t.voice.send}</span>
             </button>
@@ -296,21 +330,23 @@ export function VoiceClient() {
       </section>
 
       {entries.length === 0 ? (
-        <div className="rounded-2xl bg-surface-muted px-5 py-5 text-lg">
-          <p className="font-semibold">{t.voice.examplesTitle}</p>
-          <ul className="mt-2 flex flex-col gap-1">
-            {t.voice.examples.map((ex) => (
-              <li key={ex}>&ldquo;{ex}&rdquo;</li>
+        <div className="mx-auto flex max-w-2xl flex-col items-center gap-3 text-center">
+          <p className="text-lg font-bold">{t.voice.examplesTitle}</p>
+          <ul className="flex flex-wrap justify-center gap-2.5">
+            {t.v3.home.askExamples.map((ex) => (
+              <li key={ex}>
+                <Chip>{ex}</Chip>
+              </li>
             ))}
           </ul>
         </div>
       ) : null}
 
-      <ol className="flex flex-col gap-5">
+      <ol className="mx-auto flex w-full max-w-3xl flex-col gap-6">
         {[...entries].reverse().map((entry) => (
           <li key={entry.id} className="flex flex-col gap-3">
             {entry.asked || entry.turn?.transcript ? (
-              <p className="ml-8 self-end rounded-3xl rounded-br-md bg-accent px-5 py-3 text-xl text-accent-ink">
+              <p className="ml-10 max-w-[80%] self-end rounded-[24px_24px_6px_24px] border-[1.5px] border-line bg-surface px-6 py-4 text-xl md:text-[1.222rem]">
                 <span className="sr-only">{t.voice.youSaid}: </span>
                 {entry.turn?.transcript || entry.asked}
               </p>
@@ -331,7 +367,7 @@ export function VoiceClient() {
             ) : entry.error ? (
               <Notice kind="error">{entry.error}</Notice>
             ) : (
-              <p className="mr-8 self-start rounded-3xl rounded-bl-md bg-surface-muted px-5 py-3 text-xl text-ink-muted">
+              <p className="mr-8 self-start rounded-[24px_24px_24px_6px] bg-accent-soft px-6 py-4 text-xl text-ink-muted">
                 <Spinner label={t.voice.processing} />
               </p>
             )}
@@ -354,7 +390,7 @@ function TurnView({
 }: {
   entry: Entry;
   onReplay: (url: string) => void;
-  onConfirm: (p: DoseProposal | NoteProposal) => void;
+  onConfirm: (p: DoseProposal | NoteProposal | VitalProposal) => void;
   onCancel: () => void;
   onChoice: (c: VoiceChoice) => void;
   onUndo: () => void;
@@ -367,13 +403,15 @@ function TurnView({
   const state = entry.proposalState;
 
   return (
-    <div className="mr-4 flex flex-col gap-3 self-stretch rounded-3xl rounded-bl-md border-2 border-line bg-surface-muted px-5 py-4">
-      <p className="text-xl leading-relaxed">{turn.display_text}</p>
+    <div className="flex items-end gap-3.5">
+    <span className="hidden shrink-0 sm:block"><LogoMark size={44} /></span>
+    <div className="flex min-w-0 flex-1 flex-col gap-3 rounded-[24px_24px_24px_6px] bg-accent-soft px-6 py-5 md:px-7 md:py-6">
+      {p ? null : <p className="text-xl leading-relaxed">{turn.display_text}</p>}
 
       {entry.audio?.url ? (
-        <button type="button" onClick={() => onReplay(entry.audio!.url!)} className={`${btn.secondary} self-start`}>
+        <button type="button" onClick={() => onReplay(entry.audio!.url!)} className={`${btn.quiet} self-start`}>
           <Volume2 aria-hidden="true" className="size-6" />
-          {t.voice.replay}
+          {t.v3.voice.hearAgain}
         </button>
       ) : entry.audio?.failed ? (
         <p className="text-base text-ink-muted">{t.voice.audioFailed}</p>
@@ -393,16 +431,26 @@ function TurnView({
       ) : null}
 
       {p ? (
-        <section aria-label={t.voice.confirmTitle} className="rounded-2xl border-2 border-accent bg-surface px-4 py-4">
-          <h3 className="text-lg font-bold text-accent">{t.voice.confirmTitle}</h3>
-          {p.action === "save_note" ? (
+        <section aria-label={t.voice.confirmTitle} className="flex flex-col gap-1">
+          <h3 className="text-lg font-normal text-accent">
+            {p.action === "save_vital" ? t.v3.voice.shallSave : p.action === "save_note" ? t.v3.voice.shallNote : t.v3.voice.shallRecord}
+          </h3>
+          {p.action === "save_vital" ? (
+            <p className="text-2xl leading-snug font-bold md:text-[1.556rem]">
+              {p.summary.label}
+              <br />
+              <span className="text-xl font-semibold text-ink-muted">
+                {t.common.today}, {p.summary.time}
+              </span>
+            </p>
+          ) : p.action === "save_note" ? (
             <>
               <p className="mt-1 text-xl font-bold">{t.voice.confirmNote(fmtDate(p.summary.observed_on, lang))}</p>
               <blockquote className="mt-2 border-l-4 border-accent pl-3 text-lg">{p.summary.body}</blockquote>
               {p.summary.date_how !== "explicit" ? <p className="mt-2 text-base text-ink-muted">{t.voice.noteDateCheck}</p> : null}
             </>
           ) : (
-            <p className="mt-1 text-xl font-bold">
+            <p className="text-2xl leading-snug font-bold md:text-[1.556rem]">
               {(p.summary.dose_action === "taken" ? t.voice.confirmTaken : t.voice.confirmSkipped)(
                 p.summary.name,
                 p.summary.dose,
@@ -412,20 +460,20 @@ function TurnView({
           )}
 
           {state === "pending" || state === "confirming" ? (
-            <div className="mt-3 flex flex-wrap gap-3">
-              <button type="button" className={btn.primary} disabled={state === "confirming"} onClick={() => onConfirm(p)}>
+            <div className="mt-4 flex flex-wrap gap-4">
+              <button type="button" className={`${btn.primary} min-h-[4.5rem] px-9 text-[1.222rem]`} disabled={state === "confirming"} onClick={() => onConfirm(p)}>
                 {state === "confirming" ? (
                   <Spinner label={t.common.saving} />
                 ) : (
                   <>
                     <Check aria-hidden="true" className="size-6" strokeWidth={3} />
-                    {t.voice.confirmYes}
+                    {p.action === "dose_taken" || p.action === "dose_skipped" ? t.v3.voice.yes : t.v3.voice.yesSave}
                   </>
                 )}
               </button>
-              <button type="button" className={btn.secondary} disabled={state === "confirming"} onClick={onCancel}>
+              <button type="button" className={`${btn.secondary} min-h-[4.5rem] text-[1.222rem]`} disabled={state === "confirming"} onClick={onCancel}>
                 <X aria-hidden="true" className="size-6" />
-                {t.voice.confirmNo}
+                {t.v3.voice.no}
               </button>
             </div>
           ) : null}
@@ -457,8 +505,13 @@ function TurnView({
                     )}
                   </button>
                 )
+              ) : entry.committed.result === "vital_saved" ? (
+                <Link href="/health/vitals" className={`${btn.quiet} self-start`}>
+                  <HeartPulse aria-hidden="true" className="size-5" />
+                  {t.voice.goTo(t.v3.vitals.title)}
+                </Link>
               ) : (
-                <Link href="/notes" className={`${btn.quiet} self-start -ml-3`}>
+                <Link href="/notes" className={`${btn.quiet} self-start`}>
                   <NotebookPen aria-hidden="true" className="size-5" />
                   {t.voice.goTo(t.voice.places["/notes"])}
                 </Link>
@@ -504,7 +557,7 @@ function TurnView({
                 <p className="text-lg font-bold">{s.title}</p>
                 <p className="text-base text-ink-muted">{s.body}</p>
                 {s.app_path ? (
-                  <Link href={s.app_path} className={`${btn.quiet} -ml-3`}>
+                  <Link href={s.app_path} className={btn.quiet}>
                     {t.voice.goTo(t.voice.places[s.app_path] ?? s.title)}
                     <ChevronRight aria-hidden="true" className="size-5" />
                   </Link>
@@ -524,6 +577,7 @@ function TurnView({
           <ChevronRight aria-hidden="true" className="size-6" />
         </Link>
       ) : null}
+    </div>
     </div>
   );
 }

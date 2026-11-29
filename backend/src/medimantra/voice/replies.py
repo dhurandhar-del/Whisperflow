@@ -22,6 +22,9 @@ T = {
         "already": "{name} at {time} is already recorded.",
         "confirm_note": "Save this note for {date}: “{text}”?",
         "saved_note": "Saved your note for {date}.",
+        "confirm_vital": "Shall I save this reading for {date}: {readings}?",
+        "saved_vital": "Saved: {readings}.",
+        "vital_unclear": "I could not catch the numbers. Try saying “BP 130 over 82” or “sugar 118”.",
         "notes_found": "I found {n} notes. The latest is from {date}: “{text}”.",
         "notes_choose": "I found {n} notes. Which one do you mean?",
         "notes_none": "I could not find a note about that.",
@@ -49,6 +52,9 @@ T = {
         "already": "{name} ({time}) पहले से दर्ज है।",
         "confirm_note": "{date} के लिए यह नोट सहेजें: “{text}”?",
         "saved_note": "{date} का आपका नोट सहेज लिया गया।",
+        "confirm_vital": "क्या {date} की यह रीडिंग सहेजूँ: {readings}?",
+        "saved_vital": "सहेज लिया: {readings}।",
+        "vital_unclear": "मैं अंक नहीं समझ पाई। ऐसे बोलें: “बीपी 130 पर 82” या “शुगर 118”।",
         "notes_found": "{n} नोट मिले। सबसे नया {date} का है: “{text}”।",
         "notes_choose": "{n} नोट मिले। आप कौन सा कह रहे हैं?",
         "notes_none": "इस बारे में कोई नोट नहीं मिला।",
@@ -76,6 +82,9 @@ T = {
         "already": "{name} ({time}) ఇప్పటికే నమోదైంది.",
         "confirm_note": "{date} కోసం ఈ నోట్ సేవ్ చేయాలా: “{text}”?",
         "saved_note": "{date} నోట్ సేవ్ అయింది.",
+        "confirm_vital": "{date} కోసం ఈ రీడింగ్ సేవ్ చేయాలా: {readings}?",
+        "saved_vital": "సేవ్ అయింది: {readings}.",
+        "vital_unclear": "అంకెలు అర్థం కాలేదు. “బీపీ 130 ఓవర్ 82” లేదా “షుగర్ 118” అని చెప్పండి.",
         "notes_found": "{n} నోట్లు దొరికాయి. తాజాది {date} నాటిది: “{text}”.",
         "notes_choose": "{n} నోట్లు దొరికాయి. మీరు ఏది అంటున్నారు?",
         "notes_none": "దాని గురించి నోట్ దొరకలేదు.",
@@ -114,3 +123,25 @@ def fmt_time(hhmm: str, locale: str) -> str:
     if locale == "en":
         return f"{(h % 12) or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
     return f"{h}:{m:02d}"
+
+
+VITAL_NAMES = {
+    "en": {"bp": "BP", "sugar": "Sugar", "pulse": "Pulse", "weight": "Weight",
+           "fasting": "fasting", "after_food": "after food"},
+    "hi": {"bp": "बीपी", "sugar": "शुगर", "pulse": "पल्स", "weight": "वज़न",
+           "fasting": "खाली पेट", "after_food": "खाने के बाद"},
+    "te": {"bp": "బీపీ", "sugar": "షుగర్", "pulse": "పల్స్", "weight": "బరువు",
+           "fasting": "పరగడుపున", "after_food": "భోజనం తర్వాత"},
+}
+
+
+def fmt_readings(readings: list[dict], locale: str) -> str:
+    """"BP 130/82, Sugar 118 mg/dL (fasting)" in the reply language."""
+    names = VITAL_NAMES.get(locale, VITAL_NAMES["en"])
+    parts = []
+    for r in readings:
+        part = f"{names[r['kind']]} {r['label']}"
+        if r.get("context") in ("fasting", "after_food"):
+            part += f" ({names[r['context']]})"
+        parts.append(part)
+    return ", ".join(parts)

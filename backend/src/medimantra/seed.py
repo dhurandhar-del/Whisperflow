@@ -8,9 +8,13 @@ from zoneinfo import ZoneInfo
 
 from .config import settings
 
+HOURLY = [(10, 0), (11, 0), (12, 0), (15, 0), (16, 0), (17, 0)]
 CLINICIANS = [
-    ("Dr. Asha Rao", "General physician", "asha.rao@clinic.example.com"),
-    ("Dr. Vikram Sethi", "Cardiology", "vikram.sethi@clinic.example.com"),
+    # (name, specialty, email, slot start times each day)
+    ("Dr. Meera Rao", "General physician", "meera.rao@clinic.example.com",
+     [(10, 0), (10, 30), (11, 0), (11, 30), (12, 15), (15, 0), (16, 0), (17, 0)]),
+    ("Dr. Asha Rao", "General physician", "asha.rao@clinic.example.com", HOURLY),
+    ("Dr. Vikram Sethi", "Cardiology", "vikram.sethi@clinic.example.com", HOURLY),
 ]
 
 
@@ -19,7 +23,7 @@ def seed_reference_data(conn, days: int = 10) -> None:
     tz = ZoneInfo("Asia/Kolkata")
     from .identity.emulator import subject_for
 
-    for name, specialty, email in CLINICIANS:
+    for name, specialty, email, times in CLINICIANS:
         subject = subject_for(email)
         # One account per clinician email: if the issuer or subject changed
         # (e.g. a new public origin), move the existing account instead of
@@ -46,8 +50,8 @@ def seed_reference_data(conn, days: int = 10) -> None:
         today = datetime.now(tz).date()
         for d in range(days):
             day = today + timedelta(days=d)
-            for hour in (10, 11, 12, 15, 16, 17):
-                start = datetime.combine(day, time(hour, 0), tz)
+            for hour, minute in times:
+                start = datetime.combine(day, time(hour, minute), tz)
                 conn.execute(
                     "insert into visit_slots (provider_id, starts_at, ends_at) values (%s,%s,%s)"
                     " on conflict do nothing",

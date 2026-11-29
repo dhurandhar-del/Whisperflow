@@ -3,18 +3,23 @@
     python -m medimantra.demo            # create if missing (idempotent)
     python -m medimantra.demo --reset    # delete the demo patients first
 
-Every account is fictional and signs in through the identity emulator, so
-this only runs when the emulator is enabled. Data is created through the
-real API (policies, request keys, audit) in-process. The one exception is
-six days of past dose history, which the API cannot create (doses can only
-be confirmed around their due time), so it is written with the owner
-connection using the same columns the API writes.
+Every account is fictional and signs in through the identity emulator (by
+email, or by phone number with a one-time code), so this only runs when the
+emulator is enabled. Data is created through the real API (policies, request
+keys, audit) in-process. The exceptions, written with the owner connection
+using the same columns the API writes, are:
 
-Accounts:
-  kamala.demo@example.com      patient, English, full history, notes, visit
-  sunita.demo@example.com      patient, Hindi
-  ravi.demo@example.com        family: Kamala's son, read access to everything
-  asha.rao@clinic.example.com  clinician (seeded by migrate)
+- past dose history (doses can only be confirmed around their due time),
+- the patient's birth year and the clinician-set vital targets (no API),
+- holding one booking at "requested" so the clinician list shows that state.
+
+Accounts (phone numbers work with the emulator's code sign-in):
+  kamala.demo@example.com       +91 98765 43210  patient, English, the design's main persona
+  sunita.demo@example.com       +91 98765 43211  patient, Hindi
+  ravi.demo@example.com         +91 98765 43212  family: Kamala's son (medicines, notes, vitals)
+  priya.demo@example.com        +91 98765 43213  family: Kamala's daughter (medicines only)
+  meera.rao@clinic.example.com  +91 98765 43220  clinician (seeded by migrate)
+  suresh.demo@example.com, lakshmi.demo@example.com   patients with visits on Dr. Rao's list
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ from __future__ import annotations
 import random
 import sys
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -34,17 +39,33 @@ TZ = "Asia/Kolkata"
 KAMALA = "kamala.demo@example.com"
 SUNITA = "sunita.demo@example.com"
 RAVI = "ravi.demo@example.com"
+PRIYA = "priya.demo@example.com"
+SURESH = "suresh.demo@example.com"
+LAKSHMI = "lakshmi.demo@example.com"
+PATIENTS = [KAMALA, SUNITA, SURESH, LAKSHMI]
+FAMILY = [RAVI, PRIYA]
 
 KAMALA_MEDS = [
-    {"medicine_name": "Telma 40", "dose_text": "1 tablet", "times": ["08:00"], "instructions": "Before breakfast"},
-    {"medicine_name": "Glycomet 500", "dose_text": "1 tablet", "times": ["08:30", "20:30"], "instructions": "After food"},
-    {"medicine_name": "Ecosprin 75", "dose_text": "1 tablet", "times": ["13:30"], "instructions": "After lunch"},
-    {"medicine_name": "Atorva 10", "dose_text": "1 tablet", "times": ["21:30"], "instructions": "At bedtime"},
+    {"medicine_name": "Amlodipine 5 mg", "dose_text": "1 tablet", "times": ["08:00"], "instructions": "Before breakfast"},
+    {"medicine_name": "Metformin 500 mg", "dose_text": "1 tablet", "times": ["14:00", "20:00"], "instructions": "After food"},
+    {"medicine_name": "Atorvastatin 10 mg", "dose_text": "1 tablet", "times": ["21:30"], "instructions": "At bedtime"},
 ]
+# Kamala's last six days, one letter per dose in time order (08:00, 14:00,
+# 20:00, 21:30): T taken, S skipped, N no entry. Gives the design's shape:
+# a rough start to the week, then mostly full days.
+KAMALA_PATTERN = {6: "TSTS", 5: "TNTS", 4: "TTTT", 3: "TTTT", 2: "TTST", 1: "TTTT"}
 SUNITA_MEDS = [
     {"medicine_name": "Thyronorm 50", "dose_text": "1 गोली", "times": ["07:00"], "instructions": "खाली पेट"},
     {"medicine_name": "Shelcal 500", "dose_text": "1 गोली", "times": ["14:00"], "instructions": "खाने के बाद"},
     {"medicine_name": "Amlong 5", "dose_text": "1 गोली", "times": ["21:00"], "instructions": "रात को"},
+]
+SURESH_MEDS = [
+    {"medicine_name": "Telmisartan 40 mg", "dose_text": "1 tablet", "times": ["08:00"], "instructions": "After breakfast"},
+    {"medicine_name": "Glimepiride 1 mg", "dose_text": "1 tablet", "times": ["07:30"], "instructions": "Before breakfast"},
+    {"medicine_name": "Rosuvastatin 10 mg", "dose_text": "1 tablet", "times": ["21:00"], "instructions": "At bedtime"},
+]
+LAKSHMI_MEDS = [
+    {"medicine_name": "Levothyroxine 50 mcg", "dose_text": "1 tablet", "times": ["06:30"], "instructions": "Empty stomach"},
 ]
 
 
@@ -72,6 +93,9 @@ class Client:
             kw.setdefault("headers", {})["Idempotency-Key"] = uuid.uuid4().hex
         return self.ok(self.c.post(path, **kw), *codes)
 
+    def patch(self, path, **kw):
+        return self.ok(self.c.patch(path, **kw))
+
     def me(self):
         return self.get("/v2/me")
 
@@ -90,74 +114,149 @@ class Client:
         on = (datetime.now(ZoneInfo(TZ)).date() - timedelta(days=days_ago)).isoformat()
         return self.post("/v2/notes", key=True, json={"observed_on": on, "body": body, "shared_with_family": shared})["note"]["id"]
 
+    def vital(self, days_ago: int, hhmm: str, kind: str, value: float, value2: float | None = None,
+              context: str | None = None, source: str = "voice") -> bool:
+        tz = ZoneInfo(TZ)
+        d = datetime.now(tz).date() - timedelta(days=days_ago)
+        when = datetime.combine(d, time.fromisoformat(hhmm), tz)
+        if when > datetime.now(tz):
+            return False  # not measured yet today
+        self.post("/v2/vitals", key=True, json={"kind": kind, "value": value, "value2": value2, "context": context,
+                                                 "measured_at": when.isoformat(), "source": source})
+        return True
+
     def confirm_due(self, skip: set[str] = frozenset()) -> int:
         """Record today's confirmable doses (taken, or skipped for names in skip)."""
         n = 0
         for it in self.get("/v2/today")["items"]:
-            if it.get("can_confirm") and it.get("state") == "pending":
+            if it.get("can_confirm") and it.get("state") == "pending" and it.get("status") != "upcoming":
                 kind = "skipped" if it["medicine_name"] in skip else "taken"
                 r = self.c.post(f"/v2/doses/{it['id']}/events", headers={"Idempotency-Key": uuid.uuid4().hex},
                                 json={"kind": kind, "expected_revision": it["revision"]})
                 n += r.status_code == 200
         return n
 
+    def invite(self, family: Client, email: str, relationship: str, scopes: list[str]) -> None:
+        inv = self.post("/v2/family/invites", json={"email": email, "relationship": relationship, "scopes": scopes})
+        family.post("/v2/family/invites/accept", json={"token": inv["accept_url"].rsplit("/", 1)[1]})
 
-def backfill_history(email: str, days: int, miss_rate: float, seed: int) -> int:
-    """Past dose history for the demo charts (see module docstring)."""
+    def book(self, slot_id: str, note_ids: list[str]) -> str:
+        sel = {"note_ids": note_ids, "include_schedule": True, "include_doses": True, "include_vitals": True}
+        pv = self.post("/v2/visits/preview", json=sel)
+        r = self.post("/v2/visits", key=True, codes=(200, 201, 202),
+                      json={**sel, "slot_id": slot_id, "preview_hash": pv["preview_hash"]})
+        return r["appointment"]["id"]
+
+
+def owner():
+    return psycopg.connect(settings().owner_database_url, row_factory=dict_row)
+
+
+def patient_ids(cur, email: str) -> tuple:
+    cur.execute("select p.id as pid, a.id as aid from patient_profiles p join accounts a on a.id = p.account_id"
+                " where a.email = %s", (email,))
+    r = cur.fetchone()
+    return r["pid"], r["aid"]
+
+
+def backfill_history(email: str, days: int, seed: int, miss_rate: float = 0.15,
+                     pattern: dict[int, str] | None = None) -> int:
+    """Past dose history for the demo charts (see module docstring). With a
+    pattern, days in it follow it exactly; other days (including today's
+    already-past doses) are taken unless the seeded roll says otherwise."""
     rnd = random.Random(seed)
     tz = ZoneInfo(TZ)
     now = datetime.now(tz)
     today = now.date()
     cutoff = now - timedelta(minutes=settings().overdue_grace_minutes)
     written = 0
-    with psycopg.connect(settings().owner_database_url, row_factory=dict_row) as conn, conn.cursor() as cur:
-        cur.execute("select p.id from patient_profiles p join accounts a on a.id = p.account_id where a.email = %s", (email,))
-        pid = cur.fetchone()["id"]
-        cur.execute("select a.id from accounts a where a.email = %s", (email,))
-        aid = cur.fetchone()["id"]
+    with owner() as conn, conn.cursor() as cur:
+        pid, aid = patient_ids(cur, email)
         cur.execute("select i.* from schedule_items i join schedule_versions v on v.id = i.schedule_version_id"
                     " where v.patient_id = %s and v.valid_to is null", (pid,))
-        items = cur.fetchall()
+        slots = sorted(((t, it) for it in cur.fetchall() for t in it["times"]), key=lambda x: x[0])
         # Includes today's doses that were already past when the schedule was
         # published (the API only creates occurrences from now - grace).
         for back in range(days, -1, -1):
             d: date = today - timedelta(days=back)
-            for it in items:
-                for t in it["times"]:
-                    hh, mm = map(int, t.split(":"))
-                    due = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
-                    if due >= cutoff:
-                        continue
+            letters = (pattern or {}).get(back)
+            for idx, (t, it) in enumerate(slots):
+                hh, mm = map(int, t.split(":"))
+                due = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+                if due >= cutoff:
+                    continue
+                if letters and idx < len(letters):
+                    state = {"T": "taken", "S": "skipped", "N": "pending"}[letters[idx]]
+                elif back == 0 or pattern:
+                    state = "taken"
+                else:
                     roll = rnd.random()
                     state = "pending" if roll < miss_rate * 0.4 else ("skipped" if roll < miss_rate else "taken")
+                at = due + timedelta(minutes=rnd.randint(2, 25))
+                cur.execute(
+                    "insert into dose_occurrences (patient_id, schedule_item_id, due_at, local_date, local_time,"
+                    " label_name, label_dose, label_instructions, state, state_at, revision)"
+                    " values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
+                    " on conflict (schedule_item_id, due_at) do nothing returning id",
+                    (pid, it["id"], due, d, t, it["medicine_name"], it["dose_text"], it["instructions"], state,
+                     None if state == "pending" else at, 1 if state == "pending" else 2),
+                )
+                row = cur.fetchone()
+                if row and state != "pending":
                     cur.execute(
-                        "insert into dose_occurrences (patient_id, schedule_item_id, due_at, local_date, local_time,"
-                        " label_name, label_dose, label_instructions, state, state_at, revision)"
-                        " values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)"
-                        " on conflict (schedule_item_id, due_at) do nothing returning id",
-                        (pid, it["id"], due, d, t, it["medicine_name"], it["dose_text"], it["instructions"], state,
-                         None if state == "pending" else due + timedelta(minutes=rnd.randint(2, 40)),
-                         1 if state == "pending" else 2),
+                        "insert into dose_events (occurrence_id, patient_id, kind, source, actor_account,"
+                        " revision_after, created_at) values (%s,%s,%s,%s,%s,2,%s)",
+                        (row["id"], pid, state, rnd.choice(["touch", "touch", "voice"]), aid, at),
                     )
-                    row = cur.fetchone()
-                    if row and state != "pending":
-                        cur.execute(
-                            "insert into dose_events (occurrence_id, patient_id, kind, source, actor_account,"
-                            " revision_after, created_at) values (%s,%s,%s,%s,%s,2,%s)",
-                            (row["id"], pid, state, rnd.choice(["touch", "touch", "voice"]), aid,
-                             due + timedelta(minutes=rnd.randint(2, 40))),
-                        )
-                    written += bool(row)
+                written += bool(row)
         conn.commit()
     return written
 
 
+def set_profile_facts(email: str, birth_year: int, targets: list[tuple] = ()) -> None:
+    """Birth year and clinician-set targets have no patient-facing API."""
+    with owner() as conn, conn.cursor() as cur:
+        pid, _ = patient_ids(cur, email)
+        cur.execute("update patient_profiles set birth_year = %s where id = %s", (birth_year, pid))
+        for kind, low, high, low2, high2, set_by in targets:
+            cur.execute(
+                "insert into vital_targets (patient_id, kind, low, high, low2, high2, set_by) values (%s,%s,%s,%s,%s,%s,%s)"
+                " on conflict (patient_id, kind) do update set low = excluded.low, high = excluded.high,"
+                " low2 = excluded.low2, high2 = excluded.high2, set_by = excluded.set_by, updated_at = now()",
+                (pid, kind, low, high, low2, high2, set_by),
+            )
+        conn.commit()
+
+
+def meera_slot(days_ahead: int, hh: int, mm: int) -> str | None:
+    tz = ZoneInfo(TZ)
+    start = datetime.combine(datetime.now(tz).date() + timedelta(days=days_ahead), time(hh, mm), tz)
+    with owner() as conn, conn.cursor() as cur:
+        cur.execute(
+            "select s.id from visit_slots s join providers p on p.id = s.provider_id"
+            " join accounts a on a.id = p.account_id where a.email = 'meera.rao@clinic.example.com' and s.starts_at = %s"
+            " and not exists (select 1 from appointments x where x.slot_id = s.id and x.status in ('requested', 'confirmed'))",
+            (start,),
+        )
+        r = cur.fetchone()
+    return str(r["id"]) if r else None
+
+
+def hold_booking(appointment_id: str) -> None:
+    """Leave this request with the provider so the clinician list shows a
+    'Requested' visit (the simulated provider would confirm it at once)."""
+    with owner() as conn:
+        conn.execute("update outbox set status = 'held', last_error = 'demo: awaiting provider'"
+                     " where effect_key = %s and status = 'pending'", (f"book:{appointment_id}",))
+        conn.commit()
+
+
 def reset() -> None:
     with psycopg.connect(settings().owner_database_url, autocommit=True) as conn:
-        for email in (KAMALA, SUNITA, RAVI):
+        for email in PATIENTS + FAMILY:
             conn.execute("delete from sessions where account_id in (select id from accounts where email = %s)", (email,))
         rows = conn.execute("select p.id from patient_profiles p join accounts a on a.id = p.account_id"
-                            " where a.email = any(%s)", ([KAMALA, SUNITA],)).fetchall()
+                            " where a.email = any(%s)", (PATIENTS,)).fetchall()
         ids = [r[0] for r in rows]
         if not ids:
             return
@@ -166,27 +265,103 @@ def reset() -> None:
             ("packet_items", "packet_id in (select id from visit_packets where appointment_id in"
                              " (select id from appointments where patient_id = any(%s)))"),
             ("visit_packets", "appointment_id in (select id from appointments where patient_id = any(%s))"),
-            ("delivery_receipts", None), ("notifications", "patient_id = any(%s)"),
+            ("notifications", "patient_id = any(%s)"),
             ("appointments", "patient_id = any(%s)"), ("help_attempts", "patient_id = any(%s)"),
             ("help_contacts", "patient_id = any(%s)"), ("dose_events", "patient_id = any(%s)"),
             ("dose_occurrences", "patient_id = any(%s)"),
             ("schedule_items", "schedule_version_id in (select id from schedule_versions where patient_id = any(%s))"),
             ("schedule_versions", "patient_id = any(%s)"),
             ("draft_images", "draft_id in (select id from prescription_drafts where patient_id = any(%s))"),
-            ("prescription_drafts", "patient_id = any(%s)"), ("health_notes", "patient_id = any(%s)"),
+            ("prescription_drafts", "patient_id = any(%s)"),
+            ("vital_readings", "patient_id = any(%s)"), ("vital_targets", "patient_id = any(%s)"),
+            ("health_notes", "patient_id = any(%s)"),
             ("voice_proposals", "patient_id = any(%s)"), ("voice_turns", "patient_id = any(%s)"),
             ("grants", "patient_id = any(%s)"), ("invite_tokens", "patient_id = any(%s)"),
             ("outbox", "patient_id = any(%s)"), ("audit_events", "patient_id = any(%s)"),
             ("patient_profiles", "id = any(%s)"),
         ):
-            if col is None:
-                continue
             try:
                 with conn.transaction():
                     conn.execute(f"delete from {table} where {col}", (ids,))  # noqa: S608 - fixed identifiers
-            except psycopg.errors.UndefinedColumn:
+            except (psycopg.errors.UndefinedColumn, psycopg.errors.UndefinedTable):
                 pass
     print("demo patients removed")
+
+
+# Two weeks of morning readings for Kamala: (days ago, systolic, diastolic, pulse, fasting sugar).
+KAMALA_READINGS = [
+    (13, 136, 86, 78, 124), (12, 134, 85, 80, 121), (11, 138, 88, 79, 126), (10, 131, 84, 77, None),
+    (9, 135, 86, 78, 122), (8, 133, 85, 76, 119), (7, 130, 84, 77, 117), (5, 129, 83, 75, 121),
+    (4, 131, 84, 77, 116), (3, 127, 82, 74, 114), (2, 130, 83, 76, 120), (1, 126, 81, 75, 115),
+    (0, 128, 82, 76, 118),
+]
+
+
+def seed_kamala(app) -> Client | None:
+    kamala = Client(app, KAMALA, "Kamala Devi")
+    if not kamala.ensure_profile("Kamala Devi", "en"):
+        print("kamala: exists, skipped")
+        return None
+    kamala.patch("/v2/me/preferences", json={"text_size": "large", "voice_speed": "slow"})
+    set_profile_facts(KAMALA, 1958, [
+        ("bp", 90, 140, 60, 90, "Dr. Meera Rao"),
+        ("sugar", 80, 130, None, None, "Dr. Meera Rao"),
+    ])
+    kamala.publish(KAMALA_MEDS)
+    print("kamala: history rows", backfill_history(KAMALA, days=6, seed=7, pattern=KAMALA_PATTERN))
+    print("kamala: doses recorded today", kamala.confirm_due())
+
+    # Notes, newest first in the list. The BP note becomes a reading.
+    kamala.note(12, "Started Atorvastatin at bedtime as advised.", shared=True)
+    dizzy = kamala.note(8, "Felt dizzy after standing up quickly. Once only.")
+    bp_note = kamala.note(6, "BP at home 132/84 in the morning.")
+    knee = kamala.note(2, "Knee pain after evening walk. Mild, went away after rest.", shared=True)
+
+    for back, sys_, dia, pulse, sugar in KAMALA_READINGS:
+        typed = back in (10, 4)
+        kamala.vital(back, "08:00", "bp", sys_, dia, source="typed" if typed else "voice")
+        kamala.vital(back, "08:00", "pulse", pulse, source="typed" if typed else "voice")
+        if sugar:
+            kamala.vital(back, "07:30", "sugar", sugar, context="fasting", source="voice")
+    kamala.vital(8, "07:15", "weight", 61.8, source="typed")
+    kamala.vital(1, "07:15", "weight", 61.5, source="typed")
+
+    kamala.post("/v2/help/contacts", codes=(200, 201),
+                json={"name": "Ravi (son)", "phone": "+91 98765 00210", "auto_contact": True})
+
+    ravi = Client(app, RAVI, "Ravi Kumar")
+    kamala.invite(ravi, RAVI, "Son", ["doses", "schedule", "notes", "vitals"])
+    priya = Client(app, PRIYA, "Priya Kumar")
+    kamala.invite(priya, PRIYA, "Daughter", ["doses", "schedule"])
+
+    slot = meera_slot(5, 11, 0)
+    if slot:
+        kamala.book(slot, [knee, bp_note])
+    _ = dizzy  # kept private: not shared with family or the doctor
+    print("kamala: ready")
+    return kamala
+
+
+def seed_other_patient(app, email, name, locale, meds, birth_year, notes, readings, visit=None, hold=False):
+    c = Client(app, email, name)
+    if not c.ensure_profile(name, locale):
+        print(f"{name}: exists, skipped")
+        return None
+    set_profile_facts(email, birth_year)
+    c.publish(meds)
+    print(f"{name}: history rows", backfill_history(email, days=6, seed=sum(email.encode()), miss_rate=0.1))
+    c.confirm_due()
+    note_ids = [c.note(back, body, shared) for back, body, shared in notes]
+    for back, hhmm, kind, v, v2, ctx in readings:
+        c.vital(back, hhmm, kind, v, v2, ctx)
+    if visit:
+        slot = meera_slot(*visit)
+        if slot:
+            appt = c.book(slot, note_ids)
+            if hold:
+                hold_booking(appt)
+    print(f"{name}: ready")
+    return c
 
 
 def main() -> None:
@@ -197,53 +372,38 @@ def main() -> None:
         reset()
 
     from .main import app
+    from .workers.runner import drain
 
-    kamala = Client(app, KAMALA, "Kamala Devi")
-    if kamala.ensure_profile("Kamala Devi", "en"):
-        kamala.publish(KAMALA_MEDS)
-        print("kamala: history rows", backfill_history(KAMALA, days=6, miss_rate=0.15, seed=7))
-        print("kamala: doses recorded today", kamala.confirm_due())
-        kamala.note(1, "Felt dizzy for a few minutes after the morning Telma. Sat down and it passed.")
-        kamala.note(3, "BP at home 138/86 in the evening.", shared=True)
-        kamala.note(5, "Sugar (fasting) 142. Had sweets at the wedding the night before.", shared=True)
-        kamala.note(9, "Mild knee pain when climbing stairs.")
-        kamala.post("/v2/help/contacts", codes=(200, 201),
-                    json={"name": "Ravi (son)", "phone": "+91 90000 00001", "auto_contact": True})
-        # Family access for Ravi.
-        Client(app, RAVI, "Ravi Kumar")
-        inv = kamala.post("/v2/family/invites", json={"email": RAVI, "relationship": "son",
-                                                      "scopes": ["doses", "schedule", "notes"]})
-        ravi = Client(app, RAVI, "Ravi Kumar")
-        ravi.post("/v2/family/invites/accept", json={"token": inv["accept_url"].rsplit("/", 1)[1]})
-        # A doctor visit with Dr. Asha Rao, carrying the dizziness note.
-        dizzy = kamala.get("/v2/notes", params={"q": "dizzy"})["notes"][0]["id"]
-        slots = kamala.get("/v2/visits/slots")["slots"]
-        slot = next((x for x in slots if "Asha" in x["display_name"]), slots[0] if slots else None)
-        if slot:
-            pv = kamala.post("/v2/visits/preview", json={"note_ids": [dizzy], "include_schedule": True,
-                                                         "include_doses": True})
-            kamala.post("/v2/visits", key=True, codes=(200, 201, 202), json={
-                "slot_id": slot["id"], "note_ids": [dizzy], "include_schedule": True, "include_doses": True,
-                "preview_hash": pv["preview_hash"]})
-        print("kamala: ready")
-    else:
-        print("kamala: exists, skipped")
-
-    sunita = Client(app, SUNITA, "Sunita Sharma")
-    if sunita.ensure_profile("Sunita Sharma", "hi"):
-        sunita.publish(SUNITA_MEDS)
-        print("sunita: history rows", backfill_history(SUNITA, days=6, miss_rate=0.1, seed=11))
-        print("sunita: doses recorded today", sunita.confirm_due())
-        sunita.note(2, "सुबह हल्का सिरदर्द था, पानी पीने के बाद ठीक हुआ।")
-        sunita.note(4, "बीपी 130/84, शाम को नापा।", shared=True)
+    seed_kamala(app)
+    seed_other_patient(
+        app, SURESH, "Suresh Reddy", "te", SURESH_MEDS, 1954,
+        notes=[(1, "Sugar after lunch 168. Ate sweets at a function.", False),
+               (3, "Tingling in both feet at night.", False),
+               (6, "Walked 30 minutes every morning this week.", False)],
+        readings=[(b, "07:00", "sugar", v, None, "fasting") for b, v in ((6, 132), (4, 128), (2, 136), (0, 130))]
+                 + [(b, "08:00", "bp", s_, d_, None) for b, s_, d_ in ((5, 138, 88), (3, 136, 86), (1, 134, 86))],
+        visit=(5, 11, 30),
+    )
+    drain(["visit_book"])  # the simulated provider confirms Kamala's and Suresh's visits
+    seed_other_patient(
+        app, LAKSHMI, "Lakshmi Iyer", "en", LAKSHMI_MEDS, 1961,
+        notes=[(4, "Feeling tired in the afternoons for two weeks.", False)],
+        readings=[(3, "08:00", "weight", 58.2, None, None), (3, "08:00", "pulse", 68, None, None)],
+        visit=(5, 12, 15), hold=True,
+    )
+    sunita = seed_other_patient(
+        app, SUNITA, "Sunita Sharma", "hi", SUNITA_MEDS, 1963,
+        notes=[(2, "सुबह हल्का सिरदर्द था, पानी पीने के बाद ठीक हुआ।", False),
+               (4, "बीपी 130/84, शाम को नापा।", True)],
+        readings=[(b, "08:00", "bp", s_, d_, None) for b, s_, d_ in ((3, 128, 82), (1, 126, 80), (0, 124, 80))],
+    )
+    if sunita:
         sunita.post("/v2/help/contacts", codes=(200, 201),
                     json={"name": "Anil (पति)", "phone": "+91 90000 00002", "auto_contact": True})
-        print("sunita: ready")
-    else:
-        print("sunita: exists, skipped")
 
-    Client(app, RAVI, "Ravi Kumar")
-    print("ravi: ready")
+    for email, name in ((RAVI, "Ravi Kumar"), (PRIYA, "Priya Kumar")):
+        Client(app, email, name)
+    print("family: ready")
     from .db import close_pools
 
     close_pools()

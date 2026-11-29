@@ -1,14 +1,20 @@
 import { apiGet, getT, requireRole } from "@/lib/api-server";
 import type { HelpContact } from "@/lib/types";
+import type { SearchParams } from "@/lib/page-types";
 import { HelpClient } from "@/components/help/help-client";
+import { PageHeader } from "@/components/ui";
 
-export default async function HelpPage() {
+export default async function HelpPage({ searchParams }: { searchParams: SearchParams }) {
   await requireRole("patient");
-  const [t, data] = await Promise.all([getT(), apiGet<{ contacts: HelpContact[]; simulated: boolean }>("/v2/help/contacts")]);
+  const [t, data, sp] = await Promise.all([
+    getT(),
+    apiGet<{ contacts: HelpContact[]; simulated: boolean }>("/v2/help/contacts"),
+    searchParams,
+  ]);
   return (
     <div data-urgent>
-      <h1 className="mb-5 text-3xl font-bold">{t.help.title}</h1>
-      <HelpClient initialContacts={data.contacts} simulated={data.simulated} />
+      <PageHeader title={t.help.title} />
+      <HelpClient initialContacts={data.contacts} simulated={data.simulated} autoStart={sp.start === "1"} />
     </div>
   );
 }

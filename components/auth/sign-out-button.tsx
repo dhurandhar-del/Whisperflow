@@ -6,7 +6,7 @@ import { api, hardNavigate } from "@/lib/api";
 import { useT } from "@/components/i18n-provider";
 import { btn } from "@/components/ui";
 
-export function SignOutButton({ className = btn.secondary }: { className?: string }) {
+export function SignOutButton({ className = btn.secondary, labelClassName = "" }: { className?: string; labelClassName?: string }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   return (
@@ -22,7 +22,7 @@ export function SignOutButton({ className = btn.secondary }: { className?: strin
       }}
     >
       <LogOut aria-hidden="true" className="size-6" />
-      {t.nav.signOut}
+      <span className={labelClassName}>{t.nav.signOut}</span>
     </button>
   );
 }

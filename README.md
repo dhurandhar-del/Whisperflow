@@ -4,6 +4,8 @@
 
 This branch implements **MediMantra v2**, the Python-backed revamp described in [docs/revamp](docs/revamp/README.md). The [implementation status](docs/revamp/implementation.md) maps every part of the design to code and tests. Everything runs on fictional patients, with simulated consultation, call and notification providers.
 
+The **v3 "Glass" UI revamp** (new design system, Health dashboard, Vitals, phone sign-in, richer demo data) is documented in [docs/v3](docs/v3/README.md): HLD, LLD with class diagrams, user flows and the plan with verification results.
+
 > The earlier live deployments (Vercel and Render) still serve the v1 prototype until they are redeployed. v2 needs the Python API, PostgreSQL with Apache AGE and pgvector, and Redis.
 
 <p>
@@ -140,7 +142,8 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the frontend ch
 │   ├── tests/                # acceptance suite
 │   └── scripts/              # live verification, benchmark, fixtures
 ├── infra/                    # docker compose: Postgres (AGE + pgvector), Redis, API, worker
-└── docs/revamp/              # PRD, HLD, LLD, flows, delivery plan, implementation status
+├── docs/revamp/              # PRD, HLD, LLD, flows, delivery plan, implementation status
+└── docs/v3/                  # Glass UI revamp: HLD, LLD, user flows, plan
 ```
 
 ## MediMantra and Wispr Flow

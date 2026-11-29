@@ -13,8 +13,8 @@ export function LanguagePicker({ onChange }: { onChange?: (lang: Language) => vo
   const router = useRouter();
   return (
     <fieldset>
-      <legend className="mb-2 text-lg font-semibold">{t.signin.language}</legend>
-      <div className="grid grid-cols-3 gap-2">
+      <legend className="sr-only">{t.signin.language}</legend>
+      <div className="flex flex-wrap gap-2.5">
         {LANGUAGES.map((l) => (
           <button
             key={l}
@@ -27,8 +27,8 @@ export function LanguagePicker({ onChange }: { onChange?: (lang: Language) => vo
               onChange?.(l);
               router.refresh();
             }}
-            className={`min-h-touch rounded-xl border-2 px-3 text-lg font-semibold ${
-              current === l ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface text-ink"
+            className={`min-h-12 rounded-full px-5 text-lg font-bold ${
+              current === l ? "bg-accent-soft text-accent" : "bg-chip text-chip-ink hover:text-ink"
             }`}
           >
             {LANGUAGE_LABELS[l]}

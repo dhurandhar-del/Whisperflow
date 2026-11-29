@@ -20,7 +20,9 @@ from pydantic import BaseModel, Field
 from ..common import RequestKey, own_profile, payload_hash
 from ..db import actor_tx, audit, enqueue
 from ..errors import APIError, conflict, not_found
+from ..health.routes import dose_days
 from ..identity.service import Actor, current_actor
+from ..vitals import store as vitals_store
 
 router = APIRouter(prefix="/v2/visits", tags=["visits"])
 
@@ -31,22 +33,30 @@ RANK = {"requested": 0, "canceled": 1, "failed": 1, "confirmed": 1}
 def slots(actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
+        # Up to 24 open slots per doctor, so one busy calendar never hides another.
         cur.execute(
-            "select s.id, s.starts_at, s.ends_at, pr.id as provider_id, pr.display_name, pr.specialty, pr.simulated"
+            "select id, starts_at, ends_at, provider_id, display_name, specialty, simulated from ("
+            " select s.id, s.starts_at, s.ends_at, pr.id as provider_id, pr.display_name, pr.specialty, pr.simulated,"
+            "  row_number() over (partition by pr.id order by s.starts_at) as rn"
             " from visit_slots s join providers pr on pr.id = s.provider_id"
             " where s.starts_at > now() + interval '30 minutes' and s.starts_at < now() + interval '10 days'"
             " and pr.verified"
             " and not mm.slot_reserved(s.id)"
-            " order by s.starts_at limit 60"
+            ") open_slots where rn <= 24 order by starts_at limit 96"
         )
         rows = cur.fetchall()
     return {"time_zone": p["time_zone"], "slots": rows}
 
 
-def build_preview(cur, patient_id, note_ids: list[UUID], include_schedule: bool, include_doses: bool, tz: str) -> dict:
+def build_preview(cur, patient_id, note_ids: list[UUID], include_schedule: bool, include_doses: bool, tz: str,
+                  include_vitals: bool = False) -> dict:
     """The exact records a clinician would see, with their revisions."""
-    cur.execute("select display_name, time_zone, locale from patient_profiles where id = %s", (patient_id,))
-    snap: dict = {"patient": cur.fetchone(), "notes": [], "schedule": [], "dose_summary": None}
+    cur.execute("select id, display_name, time_zone, locale, birth_year from patient_profiles where id = %s", (patient_id,))
+    prof = cur.fetchone()
+    today = datetime.now(ZoneInfo(tz)).date()
+    age = today.year - prof["birth_year"] if prof["birth_year"] else None
+    snap: dict = {"patient": {k: prof[k] for k in ("display_name", "time_zone", "locale")} | {"age": age},
+                  "notes": [], "schedule": [], "dose_summary": None, "dose_days": [], "vitals": []}
     if note_ids:
         cur.execute(
             "select id, observed_on, body, revision, source from health_notes"
@@ -74,6 +84,13 @@ def build_preview(cur, patient_id, note_ids: list[UUID], include_schedule: bool,
         )
         snap["dose_summary"] = {"from": today - timedelta(days=13), "to": today, **cur.fetchone(),
                                 "note": "self_reported"}
+        # Whole past days only, so the snapshot does not change hour by hour.
+        snap["dose_days"] = dose_days(cur, prof, today - timedelta(days=7), today - timedelta(days=1))["days"]
+    if include_vitals:
+        snap["vitals"] = [
+            {k: r[k] for k in ("id", "kind", "value", "value2", "context", "local_date", "source", "revision")}
+            for r in vitals_store.list_readings(cur, patient_id, None, today - timedelta(days=13), today)
+        ]
     return snap
 
 
@@ -81,13 +98,15 @@ class PreviewIn(BaseModel):
     note_ids: list[UUID] = Field(default_factory=list, max_length=30)
     include_schedule: bool = True
     include_doses: bool = True
+    include_vitals: bool = True
 
 
 @router.post("/preview")
 def preview(body: PreviewIn, actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
-        snap = build_preview(cur, p["id"], body.note_ids, body.include_schedule, body.include_doses, p["time_zone"])
+        snap = build_preview(cur, p["id"], body.note_ids, body.include_schedule, body.include_doses, p["time_zone"],
+                             body.include_vitals)
     import json
 
     snap_json = json.loads(json.dumps(snap, default=str))
@@ -110,7 +129,8 @@ def book(body: BookIn, actor: Actor = Depends(current_actor), idempotency_key: s
             if key.existing:
                 return key.existing
             snap = json.loads(json.dumps(
-                build_preview(cur, p["id"], body.note_ids, body.include_schedule, body.include_doses, p["time_zone"]),
+                build_preview(cur, p["id"], body.note_ids, body.include_schedule, body.include_doses, p["time_zone"],
+                              body.include_vitals),
                 default=str))
             if payload_hash(snap) != body.preview_hash:
                 # Material change since the patient approved: require a fresh preview.
@@ -140,6 +160,9 @@ def book(body: BookIn, actor: Actor = Depends(current_actor), idempotency_key: s
             for i in snap["schedule"]:
                 cur.execute("insert into packet_items (packet_id, kind, record_id, revision) values (%s,'schedule_item',%s,null)",
                             (packet["id"], i["id"]))
+            for v in snap["vitals"]:
+                cur.execute("insert into packet_items (packet_id, kind, record_id, revision) values (%s,'vital',%s,%s)",
+                            (packet["id"], v["id"], v["revision"]))
             enqueue(cur, "visit_book", f"book:{appt['id']}", {"appointment_id": str(appt["id"])}, p["id"])
             audit(cur, actor.account_id, p["id"], "visit.request", "appointment", appt["id"])
             return key.store({"appointment": _view(appt, slot), "packet_id": packet["id"]})
@@ -237,12 +260,7 @@ def clinician_visits(actor: Actor = Depends(current_actor)):
     if actor.kind != "clinician":
         raise APIError(403, "forbidden")
     with actor_tx(actor.account_id) as cur:
-        # RLS returns only confirmed appointments for this verified clinician.
-        cur.execute(
-            "select a.id, a.status, s.starts_at, s.ends_at, vp.snapshot->'patient'->>'display_name' as patient_name,"
-            " vp.snapshot->'patient'->>'time_zone' as patient_time_zone"
-            " from appointments a join visit_slots s on s.id = a.slot_id"
-            " left join visit_packets vp on vp.appointment_id = a.id"
-            " order by s.starts_at limit 50"
-        )
+        # Requested and confirmed visits for this clinician's own provider,
+        # without health content; the packet needs a confirmed visit (RLS).
+        cur.execute("select * from mm.clinician_visits()")
         return {"visits": cur.fetchall()}

@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { CalendarCheck, ChevronRight, Clock, LifeBuoy, Mic, NotebookPen, Stethoscope, Users } from "lucide-react";
+import { Bell, LifeBuoy, Mic } from "lucide-react";
 import { apiGet, getDisplay, homeFor, requireRole } from "@/lib/api-server";
-import { getDictionary } from "@/lib/i18n";
-import { fmtClock, fmtDate } from "@/lib/format";
-import type { Me, Today } from "@/lib/types";
-import { DoseStatusBadge } from "@/components/dose-status";
-import { Card, PageHeader, btn } from "@/components/ui";
+import { getDictionary, type Dictionary } from "@/lib/i18n";
+import { dateIn, fmtClock, fmtDate, fmtTimeIn } from "@/lib/format";
+import type { HealthSummary, HelpContact, Language, Me, Sharing, Today, Visit } from "@/lib/types";
+import { Card, CardTitle, Chip, btn } from "@/components/ui";
+import { TakeNext } from "@/components/home/take-next";
+import { FamilyHome } from "@/components/family/people-list";
 
 export default async function Home() {
   const me = await requireRole("patient", "family", "clinician", "new");
@@ -15,139 +16,191 @@ export default async function Home() {
   return <PatientHome me={me} />;
 }
 
+function greetingFor(tz: string, t: Dictionary, name: string) {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: tz }).format(new Date()));
+  return h < 12 ? t.v3.greeting.morning(name) : h < 17 ? t.v3.greeting.afternoon(name) : t.v3.greeting.evening(name);
+}
+
+function untilText(dueAt: string, t: Dictionary): string | null {
+  const mins = Math.round((new Date(dueAt).getTime() - Date.now()) / 60000);
+  if (mins <= 0) return null;
+  return mins < 60 ? t.v3.home.minutes(mins) : t.v3.home.hours(Math.floor(mins / 60), mins % 60);
+}
+
+function joinNames(names: string[], t: Dictionary) {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${t.v3.home.and} ${names[names.length - 1]}`;
+}
+
 async function PatientHome({ me }: { me: Me }) {
-  const [{ lang, simplified }, today] = await Promise.all([getDisplay(), apiGet<Today>("/v2/today")]);
+  const { lang } = await getDisplay();
   const t = getDictionary(lang);
-  const next = today.next;
+  const [today, health, visits, sharing, help] = await Promise.all([
+    apiGet<Today>("/v2/today"),
+    apiGet<HealthSummary>("/v2/health/summary"),
+    apiGet<{ time_zone: string; visits: Visit[] }>("/v2/visits"),
+    apiGet<Sharing>("/v2/family/sharing"),
+    apiGet<{ contacts: HelpContact[] }>("/v2/help/contacts"),
+  ]);
+  const tz = today.patient.time_zone;
   const firstName = (me.profile?.display_name ?? "").split(" ")[0];
-  const secondary = [
-    { href: "/today", label: t.nav.today, Icon: CalendarCheck },
-    { href: "/notes", label: t.nav.notes, Icon: NotebookPen },
-    { href: "/doctor", label: t.nav.doctor, Icon: Stethoscope },
-    { href: "/family", label: t.nav.family, Icon: Users },
-  ];
+  const contact = help.contacts.find((c) => c.auto_contact) ?? help.contacts[0];
+  const upcoming = visits.visits
+    .filter((v) => (v.status === "confirmed" || v.status === "requested") && new Date(v.ends_at) > new Date())
+    .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
 
   return (
     <div className="flex flex-col gap-6">
-      <header>
-        <p className="text-lg text-ink-muted">{fmtDate(today.local_date, lang)}</p>
-        <h1 className="text-3xl font-bold tracking-tight lg:text-4xl">{t.home.greeting(firstName)}</h1>
+      <header className="mm-in">
+        <h1 className="text-3xl leading-tight font-semibold md:text-4xl">{greetingFor(tz, t, firstName)}</h1>
+        <p className="mt-1 text-lg text-ink-muted">{fmtDate(today.local_date, lang, "day")}</p>
       </header>
 
-      <Card aria-labelledby="next-title">
-        <h2 id="next-title" className="flex items-center gap-2 text-lg font-semibold text-ink-muted">
-          <Clock aria-hidden="true" className="size-6" />
-          {t.home.nextTitle}
-        </h2>
-        {next ? (
-          <div className="mt-2 flex flex-col gap-2">
-            <p className="text-2xl font-bold">
-              {t.home.nextItem(next.medicine_name, fmtClock(next.local_time, lang))}
-              {next.local_date !== today.local_date ? (
-                <span className="block text-lg font-semibold text-ink-muted">{fmtDate(next.local_date, lang)}</span>
-              ) : null}
-            </p>
-            {next.dose_text || next.instructions ? (
-              <p className="text-lg text-ink-muted">{[next.dose_text, next.instructions].filter(Boolean).join(" · ")}</p>
-            ) : null}
-            <div>
-              <DoseStatusBadge status={next.status} t={t} />
-            </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <NextCard today={today} t={t} lang={lang} />
+        <Card delay={2} className="justify-between">
+          <CardTitle>{t.v3.home.needHelp}</CardTitle>
+          <p className="text-lg text-ink-muted">{contact ? t.v3.home.helpBody(contact.name) : t.v3.home.helpNoContact}</p>
+          <Link href="/help?start=1" className={`${btn.help} min-h-[4.5rem] w-full text-[1.222rem]`}>
+            <LifeBuoy aria-hidden="true" className="size-7" />
+            {t.v3.home.getHelp}
+          </Link>
+        </Card>
+      </div>
+
+      <Card delay={3} className="!bg-surface-muted/90">
+        <div className="flex flex-wrap items-center gap-6">
+          <Link
+            href="/voice"
+            aria-label={t.v3.nav.tapToSpeak}
+            className="mm-pulse leaf-gradient flex size-22 shrink-0 items-center justify-center rounded-full text-leaf-ink"
+          >
+            <Mic aria-hidden="true" className="size-10" strokeWidth={2.25} />
+          </Link>
+          <div className="min-w-0 flex-1 basis-72">
+            <CardTitle>{t.v3.home.askTitle}</CardTitle>
+            <p className="text-lg text-ink-muted">{t.v3.home.askBody}</p>
+            <ul className="mt-3 flex flex-wrap gap-2.5">
+              {t.v3.home.askExamples.map((ex) => (
+                <li key={ex}>
+                  <Chip>{ex}</Chip>
+                </li>
+              ))}
+            </ul>
           </div>
-        ) : (
-          <p className="mt-2 text-xl font-semibold">{today.items.length ? t.home.nextNone : t.home.noSchedule}</p>
-        )}
-        <Link href={today.items.length || next ? "/today" : "/today/setup"} className={`${btn.quiet} mt-2 -ml-3`}>
-          {today.items.length || next ? t.home.viewToday : t.home.setupCta}
-          <ChevronRight aria-hidden="true" className="size-5" />
-        </Link>
+        </div>
       </Card>
 
-      <Link
-        href="/voice"
-        className="flex min-h-28 items-center justify-center gap-4 rounded-3xl bg-accent px-6 py-6 text-3xl font-bold text-accent-ink shadow-lg hover:brightness-110"
-      >
-        <Mic aria-hidden="true" className="size-12" strokeWidth={2} />
-        <span className="flex flex-col">
-          {t.home.ask}
-          {simplified ? null : <span className="text-lg font-semibold opacity-90">{t.home.askHint}</span>}
-        </span>
-      </Link>
-
-      <Link
-        href="/help"
-        className="flex min-h-touch items-center justify-center gap-3 rounded-2xl border-4 border-danger bg-danger-soft px-6 py-4 text-2xl font-bold text-danger"
-      >
-        <LifeBuoy aria-hidden="true" className="size-8" />
-        <span className="flex flex-col">
-          {t.home.getHelp}
-          <span className="text-base font-semibold">{t.home.getHelpHint}</span>
-        </span>
-      </Link>
-
-      <nav aria-label={t.nav.label}>
-        <ul className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {secondary.map(({ href, label, Icon }) => (
-            <li key={href}>
-              <Link
-                href={href}
-                className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-line bg-surface-muted px-3 py-4 text-xl font-bold hover:border-accent"
-              >
-                <Icon aria-hidden="true" className="size-8 text-accent" />
-                {label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
-
-      {me.shared_with_me.length ? <SharedList me={me} t={t} /> : null}
+      <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-4">
+        <TodayTile today={today} t={t} />
+        <Card delay={5}>
+          <TileHead title={t.v3.home.doctorTitle}>
+            {upcoming ? <Chip tone={upcoming.status === "confirmed" ? "leaf" : "rose"}>{t.doctor.visitStatus[upcoming.status]}</Chip> : null}
+          </TileHead>
+          {upcoming ? (
+            <p className="text-lg">
+              {upcoming.display_name} · {t.v3.home.videoCall}
+              <br />
+              {fmtDate(dateIn(upcoming.starts_at, tz), lang, "dayShort")}, {fmtTimeIn(upcoming.starts_at, lang, tz)}
+            </p>
+          ) : (
+            <p className="text-lg text-ink-muted">{t.v3.home.noVisit}</p>
+          )}
+          <TileLink href="/doctor">{upcoming ? t.v3.home.getReady : t.v3.home.bookVisit}</TileLink>
+        </Card>
+        <Card delay={6}>
+          <TileHead title={t.v3.home.healthTitle}>
+            {health.doses?.pct != null ? <Chip tone="leaf">{t.v3.home.pctWeek(health.doses.pct)}</Chip> : null}
+          </TileHead>
+          <p className="text-lg text-ink-muted">
+            {[
+              health.vitals?.latest.bp ? t.v3.home.bpToday(`${health.vitals.latest.bp.value}/${health.vitals.latest.bp.value2}`) : null,
+              health.notes ? t.v3.home.notesWeek(health.notes.count) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <TileLink href="/health">{t.v3.home.openDashboard}</TileLink>
+        </Card>
+        <Card delay={7}>
+          <TileHead title={t.v3.home.familyTitle}>
+            {sharing.grants.length ? <Chip tone="rose">{t.v3.home.people(sharing.grants.length)}</Chip> : null}
+          </TileHead>
+          <p className="text-lg text-ink-muted">
+            {sharing.grants.length
+              ? t.v3.home.familyLine(joinNames(sharing.grants.map((g) => g.grantee.split(" ")[0]), t))
+              : t.v3.home.familyNone}
+          </p>
+          <TileLink href="/family">{t.v3.home.manage}</TileLink>
+        </Card>
+      </div>
     </div>
   );
 }
 
-function SharedList({ me, t }: { me: Me; t: ReturnType<typeof getDictionary> }) {
+function NextCard({ today, t, lang }: { today: Today; t: Dictionary; lang: Language }) {
+  const next = today.next;
+  if (!next) {
+    const none = today.items.length === 0;
+    return (
+      <Card delay={1} className="md:p-9">
+        <p className="font-display text-3xl font-semibold md:text-4xl">{none ? t.v3.home.noSchedule : t.v3.home.noneNext}</p>
+        {none ? null : <p className="text-xl">{t.v3.home.noneNextBody}</p>}
+        <div className="mt-2 flex flex-wrap gap-4">
+          <Link href={none ? "/today/setup" : "/today"} className={none ? btn.primary : btn.secondary}>
+            {none ? t.v3.home.setup : t.v3.home.seeToday}
+          </Link>
+        </div>
+      </Card>
+    );
+  }
+  const time = fmtClock(next.local_time, lang);
+  const until = untilText(next.due_at, t);
+  const label =
+    next.local_date !== today.local_date
+      ? t.v3.home.nextOn(fmtDate(next.local_date, lang, "short"))
+      : until
+        ? t.v3.home.nextIn(until)
+        : t.v3.home.nextNow;
   return (
-    <section aria-labelledby="shared-title">
-      <h2 id="shared-title" className="mb-3 text-2xl font-bold">
-        {t.home.sharedWithYou}
-      </h2>
-      <ul className="flex flex-col gap-3">
-        {me.shared_with_me.map((s) => (
-          <li key={s.grant_id}>
-            <Link
-              href={`/people/${s.patient_id}`}
-              aria-label={t.familyHome.open(s.display_name)}
-              className="flex min-h-touch items-center justify-between gap-3 rounded-2xl border-2 border-line bg-surface-muted px-5 py-4 hover:border-accent"
-            >
-              <span>
-                <span className="block text-xl font-bold">{s.display_name}</span>
-                <span className="block text-base text-ink-muted">
-                  {[s.relationship, ...s.scopes.map((sc) => t.family.scope[sc])].filter(Boolean).join(" · ")}
-                </span>
-              </span>
-              <ChevronRight aria-hidden="true" className="size-7 shrink-0 text-accent" />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <Card delay={1} className="md:p-9">
+      <Chip tone="rose" icon={Bell} className="self-start">
+        {label}
+      </Chip>
+      <p className="font-display text-3xl font-semibold break-words md:text-[2.222rem] md:leading-tight">{next.medicine_name}</p>
+      <p className="text-xl md:text-[1.222rem]">{t.v3.home.doseLine(next.dose_text, time, next.instructions)}</p>
+      <TakeNext occurrence={next} timeZone={today.patient.time_zone} />
+    </Card>
   );
 }
 
-async function FamilyHome({ me }: { me: Me }) {
-  const { lang } = await getDisplay();
-  const t = getDictionary(lang);
+function TodayTile({ today, t }: { today: Today; t: Dictionary }) {
+  const c = today.counts;
+  const total = today.items.length;
+  const left = c.upcoming + c.due + c.overdue;
   return (
-    <div>
-      <PageHeader title={t.familyHome.title} subtitle={t.familyHome.subtitle} />
-      {me.shared_with_me.length ? (
-        <SharedList me={me} t={t} />
-      ) : (
-        <p className="rounded-2xl border-2 border-dashed border-line px-5 py-8 text-center text-lg text-ink-muted">
-          {t.familyHome.empty}
-        </p>
-      )}
+    <Card delay={4}>
+      <TileHead title={t.v3.home.todayTitle}>
+        {total ? <Chip tone="leaf">{t.v3.home.takenOf(c.recorded, total)}</Chip> : null}
+      </TileHead>
+      <p className="text-lg text-ink-muted">{!total ? t.v3.home.nothingToday : left ? t.v3.home.left(left) : t.v3.home.allDone}</p>
+      <TileLink href="/today">{t.v3.home.openToday}</TileLink>
+    </Card>
+  );
+}
+
+function TileHead({ title, children }: { title: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <CardTitle>{title}</CardTitle>
+      {children}
     </div>
+  );
+}
+
+function TileLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <Link href={href} className="mt-auto inline-flex min-h-11 items-center text-lg font-bold text-accent hover:underline">
+      {children}
+    </Link>
   );
 }

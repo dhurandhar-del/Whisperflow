@@ -22,7 +22,7 @@ from ..errors import APIError
 
 log = logging.getLogger("medimantra.models")
 
-INTENTS = ["schedule_question", "dose_report", "save_note", "find_note", "visit", "help", "guide", "unclear"]
+INTENTS = ["schedule_question", "dose_report", "save_note", "find_note", "log_vital", "visit", "help", "guide", "unclear"]
 
 DECISION_SCHEMA = {
     "type": "object",
@@ -46,6 +46,7 @@ Return only the schema. Never give medical advice and never invent medicines.
 - schedule_question: what to take now/next/today.
 - save_note: they want to remember a health observation (symptom, reading, doctor's words).
 - find_note: they ask about something they noted before.
+- log_vital: they report a blood pressure, sugar, pulse or weight reading to save (e.g. "BP 130 over 82").
 - visit: doctor appointment or consultation.
 - help: they want urgent help or to call someone.
 - guide: how to use the app (sharing, reminders, scanning, notes).
@@ -96,7 +97,7 @@ class ModelProvider(Protocol):
 
     def transcribe(self, audio: bytes, mime: str, locale: str, hint: str) -> str: ...
     def decide(self, text: str, locale: str, medicines: list[str]) -> dict: ...
-    def speak(self, text: str, locale: str) -> Iterator[bytes]: ...
+    def speak(self, text: str, locale: str, speed: str = "slow") -> Iterator[bytes]: ...
     def extract_prescription(self, image: bytes, mime: str) -> dict: ...
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
@@ -133,10 +134,13 @@ class OpenAIProvider:
         )
         return json.loads(r.output_text)
 
-    def speak(self, text: str, locale: str) -> Iterator[bytes]:
+    def speak(self, text: str, locale: str, speed: str = "slow") -> Iterator[bytes]:
+        pace = "slow and clear" if speed == "slow" else "clear, at a natural pace"
         with self.client.audio.speech.with_streaming_response.create(
             model=self.s.tts_model, voice=self.s.tts_voice, input=text[:600], response_format="mp3",
-            instructions="Warm, slow and clear, for an older listener. Use the language of the text.",
+            instructions=f"Warm, {pace}, for an older listener. Use the language of the text.",
+            # Steerable models take the pace from the instructions; tts-1 takes a rate.
+            **({"speed": 0.85 if speed == "slow" else 1.0} if self.s.tts_model.startswith("tts-1") else {}),
         ) as resp:
             yield from resp.iter_bytes(8192)
 
@@ -199,7 +203,7 @@ class FakeProvider:
 
         return rule_decision(text, medicines) or {k: None for k in DECISION_SCHEMA["required"]} | {"intent": "unclear"}
 
-    def speak(self, text: str, locale: str) -> Iterator[bytes]:
+    def speak(self, text: str, locale: str, speed: str = "slow") -> Iterator[bytes]:
         # A valid, silent MPEG frame header followed by the text length; enough
         # for clients and tests to exercise the stream path.
         yield b"\xff\xfb\x90\x00" + len(text).to_bytes(4, "big")

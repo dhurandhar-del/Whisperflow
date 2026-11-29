@@ -13,7 +13,7 @@ export function fmtClock(hhmm: string, lang: Language): string {
 }
 
 /** "2026-11-29" -> "Sunday, 29 November" (a calendar date, no zone shift). */
-export function fmtDate(isoDate: string, lang: Language, style: "long" | "short" | "weekday" = "long"): string {
+export function fmtDate(isoDate: string, lang: Language, style: "long" | "short" | "weekday" | "day" | "dayShort" = "long"): string {
   const d = new Date(`${isoDate.slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return isoDate;
   const opts: Intl.DateTimeFormatOptions =
@@ -21,7 +21,11 @@ export function fmtDate(isoDate: string, lang: Language, style: "long" | "short"
       ? { weekday: "long", day: "numeric", month: "long", year: "numeric" }
       : style === "short"
         ? { day: "numeric", month: "short" }
-        : { weekday: "short" };
+        : style === "day"
+          ? { weekday: "long", day: "numeric", month: "long" }
+          : style === "dayShort"
+            ? { weekday: "short", day: "numeric", month: "short" }
+            : { weekday: "short" };
   return new Intl.DateTimeFormat(LOCALES[lang], { ...opts, timeZone: "UTC" }).format(d);
 }
 

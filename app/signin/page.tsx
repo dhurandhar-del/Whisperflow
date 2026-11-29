@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
-import { Pill } from "lucide-react";
 import { getMe, getT, homeFor } from "@/lib/api-server";
 import { safeNext } from "@/lib/next-path";
 import { SignInForm } from "@/components/auth/signin-form";
+import { LanguagePicker } from "@/components/auth/language-picker";
+import { LogoMark, Wordmark } from "@/components/brand";
 import type { SearchParams } from "@/lib/page-types";
 
 export default async function SignInPage({ searchParams }: { searchParams: SearchParams }) {
@@ -13,14 +14,18 @@ export default async function SignInPage({ searchParams }: { searchParams: Searc
   const t = await getT();
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-6 py-6">
-      <header className="flex flex-col items-center gap-3 text-center">
-        <Pill aria-hidden="true" className="size-14 text-accent" />
-        <h1 className="text-3xl font-bold">{t.appName}</h1>
-        <p className="text-lg text-ink-muted">{t.signin.subtitle}</p>
-      </header>
-      <h2 className="text-2xl font-bold">{t.signin.title}</h2>
-      <SignInForm next={next} invite={Boolean(next?.startsWith("/invite/"))} />
+    <div className="grid min-h-[calc(100dvh-6rem)] items-center gap-10 py-4 md:gap-12 lg:grid-cols-2">
+      <div className="flex flex-col gap-5 md:gap-6">
+        <LogoMark size={96} animated />
+        <h1 className="text-5xl leading-[1.1] font-semibold md:text-[3.111rem]">
+          <Wordmark />
+        </h1>
+        <p className="text-xl leading-normal md:text-2xl">{t.v3.signin.tagline}</p>
+        <LanguagePicker />
+      </div>
+      <section className="glass mm-in rounded-3xl p-6 md:p-10" style={{ animationDelay: "0.08s" }}>
+        <SignInForm next={next} invite={Boolean(next?.startsWith("/invite/"))} />
+      </section>
     </div>
   );
 }

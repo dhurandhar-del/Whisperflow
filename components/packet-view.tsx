@@ -24,8 +24,8 @@ export function PacketView({ records }: { records: PacketRecords }) {
       {records.schedule.length ? (
         <ul className="flex flex-col gap-2">
           {records.schedule.map((s) => (
-            <li key={s.id} className="rounded-xl border-2 border-line bg-surface px-4 py-3">
-              <p className="flex items-center gap-2 text-base font-bold text-accent">
+            <li key={s.id} className="rounded-2xl border-[1.5px] border-line bg-surface px-5 py-4">
+              <p className="flex items-center gap-2 text-base font-bold text-success">
                 <ClipboardCheck aria-hidden="true" className="size-5" />
                 {t.packet.reviewedEntry}
               </p>
@@ -45,8 +45,8 @@ export function PacketView({ records }: { records: PacketRecords }) {
       {records.notes.length ? (
         <ul className="flex flex-col gap-2">
           {records.notes.map((n) => (
-            <li key={n.id} className="rounded-xl border-2 border-line bg-surface px-4 py-3">
-              <p className="flex items-center gap-2 text-base font-bold text-warning">
+            <li key={n.id} className="rounded-2xl border-[1.5px] border-line bg-surface px-5 py-4">
+              <p className="flex items-center gap-2 text-base font-bold text-accent">
                 <NotebookPen aria-hidden="true" className="size-5" />
                 {t.packet.patientReported}
               </p>
@@ -57,7 +57,7 @@ export function PacketView({ records }: { records: PacketRecords }) {
         </ul>
       ) : null}
       {records.dose_summary ? (
-        <div className="rounded-xl border-2 border-line bg-surface px-4 py-3">
+        <div className="rounded-2xl border-[1.5px] border-line bg-surface px-5 py-4">
           <p className="flex items-center gap-2 text-base font-bold">
             <ListChecks aria-hidden="true" className="size-5" />
             {t.packet.doseSummary}

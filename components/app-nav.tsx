@@ -2,86 +2,81 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  CalendarCheck,
-  ClipboardList,
-  Home,
-  LifeBuoy,
-  Mic,
-  NotebookPen,
-  Pill,
-  Settings,
-  Stethoscope,
-  Users,
-} from "lucide-react";
+import { CalendarCheck, ClipboardList, HeartPulse, Home, Mic, NotebookPen, Settings, Users } from "lucide-react";
 import { useT } from "@/components/i18n-provider";
 import type { Role } from "@/lib/types";
-import type { Dictionary } from "@/lib/i18n";
 
-type Tab = { href: string; label: keyof Dictionary["nav"]; Icon: typeof Home; phone: boolean };
-
-// Patient: Home + the four PRD destinations on the phone bar; Ask, Get help
-// and Settings join them in the desktop sidebar.
-const TABS: Record<Exclude<Role, "new">, Tab[]> = {
-  patient: [
-    { href: "/", label: "home", Icon: Home, phone: true },
-    { href: "/today", label: "today", Icon: CalendarCheck, phone: true },
-    { href: "/notes", label: "notes", Icon: NotebookPen, phone: true },
-    { href: "/doctor", label: "doctor", Icon: Stethoscope, phone: true },
-    { href: "/family", label: "family", Icon: Users, phone: true },
-    { href: "/voice", label: "ask", Icon: Mic, phone: false },
-    { href: "/help", label: "help", Icon: LifeBuoy, phone: false },
-    { href: "/settings", label: "settings", Icon: Settings, phone: false },
-  ],
-  family: [
-    { href: "/", label: "people", Icon: Users, phone: true },
-    { href: "/settings", label: "settings", Icon: Settings, phone: true },
-  ],
-  clinician: [
-    { href: "/clinician", label: "visits", Icon: ClipboardList, phone: true },
-    { href: "/settings", label: "settings", Icon: Settings, phone: true },
-  ],
-};
+type Tab = { href: string; label: string; Icon: typeof Home; mic?: boolean };
 
 /**
- * Bottom tab bar on phones and tablets; a left sidebar from 1024px. Carries
- * `data-app-nav`, which globals.css uses to make room for it.
+ * The floating pill navigation from the design. Patients get Home, Today,
+ * a raised "Tap to speak", Health and Notes; family and clinicians get
+ * their one list and Settings. Carries `data-app-nav`, which globals.css
+ * uses to leave room for it.
  */
 export function AppNav({ role }: { role: Role }) {
   const pathname = usePathname();
   const t = useT();
   if (role === "new") return null;
-  const tabs = TABS[role];
+
+  const tabs: Tab[] =
+    role === "patient"
+      ? [
+          { href: "/", label: t.nav.home, Icon: Home },
+          { href: "/today", label: t.nav.today, Icon: CalendarCheck },
+          { href: "/voice", label: t.v3.nav.tapToSpeak, Icon: Mic, mic: true },
+          { href: "/health", label: t.v3.nav.health, Icon: HeartPulse },
+          { href: "/notes", label: t.nav.notes, Icon: NotebookPen },
+        ]
+      : role === "family"
+        ? [
+            { href: "/", label: t.v3.nav.people, Icon: Users },
+            { href: "/settings", label: t.nav.settings, Icon: Settings },
+          ]
+        : [
+            { href: "/clinician", label: t.v3.nav.visits, Icon: ClipboardList },
+            { href: "/settings", label: t.nav.settings, Icon: Settings },
+          ];
+
+  const isActive = (href: string) =>
+    href === "/" ? pathname === "/" || pathname.startsWith("/people") : pathname === href || pathname.startsWith(`${href}/`);
 
   return (
     <nav
       data-app-nav
       aria-label={t.nav.label}
-      className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:inset-y-0 lg:right-auto lg:w-(--spacing-sidebar) lg:border-t-0 lg:border-r-2 lg:pb-0"
+      className="glass fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-40 rounded-full p-1.5 shadow-[var(--shadow-nav)] md:inset-x-auto md:bottom-6 md:left-1/2 md:-translate-x-1/2 md:p-2.5"
     >
-      <p className="hidden items-center gap-3 px-7 pt-10 pb-8 text-2xl font-bold text-accent lg:flex">
-        <Pill aria-hidden="true" className="size-8 shrink-0" />
-        {t.appName}
-      </p>
-      <ul className="mx-auto flex max-w-screen-sm lg:mx-0 lg:max-w-none lg:flex-col lg:gap-1 lg:px-4">
-        {tabs.map(({ href, label, Icon, phone }) => {
-          const active = href === "/" ? pathname === "/" || pathname.startsWith("/people") : pathname.startsWith(href);
+      <ul className="flex items-center justify-between gap-0.5 md:justify-center md:gap-1">
+        {tabs.map(({ href, label, Icon, mic }) => {
+          const active = isActive(href);
+          if (mic) {
+            return (
+              <li key={href} className="shrink-0">
+                <Link
+                  href={href}
+                  aria-current={active ? "page" : undefined}
+                  className="mm-pulse leaf-gradient mx-0.5 flex min-h-14 items-center gap-3 rounded-full p-1 text-lg font-bold text-leaf-ink no-underline shadow-[var(--shadow-leaf)] md:mx-2 md:min-h-[4.5rem] md:pr-7 md:text-xl"
+                >
+                  <span className="flex size-12 items-center justify-center rounded-full bg-white/20 md:size-14">
+                    <Mic aria-hidden="true" className="size-7" strokeWidth={2.25} />
+                  </span>
+                  <span className="sr-only md:not-sr-only">{label}</span>
+                </Link>
+              </li>
+            );
+          }
           return (
-            <li key={href} className={`flex-1 lg:flex-none ${phone ? "" : "hidden lg:block"}`}>
+            <li key={href} className="min-w-0 flex-1 md:flex-none">
               <Link
                 href={href}
                 aria-current={active ? "page" : undefined}
-                className={`flex min-h-nav flex-col items-center justify-center gap-1 px-1 py-2 text-sm font-semibold leading-tight lg:min-h-touch lg:flex-row lg:justify-start lg:gap-4 lg:rounded-2xl lg:px-4 lg:py-3 lg:text-lg ${
-                  active ? "bg-accent-soft text-accent" : "text-ink-muted hover:bg-surface-muted hover:text-ink"
+                className={`flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-full px-0.5 text-[0.7rem] leading-tight font-bold no-underline min-[420px]:text-xs md:flex-row md:gap-2 md:px-5 md:text-lg ${
+                  active ? "bg-accent-soft text-accent" : "text-ink-muted hover:text-ink"
                 }`}
               >
-                <Icon aria-hidden="true" strokeWidth={active ? 2.5 : 2} className="size-7 shrink-0" />
-                <span className="text-center">{t.nav[label]}</span>
-                {/* Active state: colour, weight and this bar, not colour alone. */}
-                <span
-                  aria-hidden="true"
-                  className={`h-1 w-8 rounded-full lg:ml-auto lg:h-7 lg:w-1 ${active ? "bg-accent" : "bg-transparent"}`}
-                />
+                <Icon aria-hidden="true" className="size-6 shrink-0" strokeWidth={active ? 2.5 : 2} />
+                <span className="max-w-full truncate">{label}</span>
               </Link>
             </li>
           );

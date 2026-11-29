@@ -4,7 +4,8 @@ export const LANGUAGES = ["en", "hi", "te"] as const;
 export type Language = (typeof LANGUAGES)[number];
 export type TextSize = "normal" | "large" | "xlarge";
 export type Role = "new" | "patient" | "family" | "clinician";
-export type Scope = "doses" | "schedule" | "notes";
+export type Scope = "doses" | "schedule" | "notes" | "vitals";
+export type VoiceSpeed = "slow" | "normal";
 
 export type Profile = {
   id: string;
@@ -14,6 +15,9 @@ export type Profile = {
   text_size: TextSize;
   reduced_motion: boolean;
   simplified: boolean;
+  reminders_enabled?: boolean;
+  voice_speed: VoiceSpeed;
+  birth_year: number | null;
 };
 
 export type SharedWithMe = {
@@ -113,6 +117,59 @@ export type Note = {
   shared_with_family: boolean;
   created_at: string;
   updated_at: string;
+  /** Owner only: who can see this note right now. */
+  shared_with?: { kind: "family" | "clinician"; name: string }[];
+  /** Readings found in the note's text. */
+  vitals?: { id: string; kind: VitalKind; value: number; value2: number | null; context: SugarContext | null }[];
+};
+
+export type VitalKind = "bp" | "sugar" | "pulse" | "weight";
+export type SugarContext = "fasting" | "after_food" | "random";
+export type VitalSource = "voice" | "typed" | "note";
+
+export type Vital = {
+  id: string;
+  kind: VitalKind;
+  value: number;
+  value2: number | null;
+  context: SugarContext | null;
+  measured_at: string;
+  local_date: string;
+  source: VitalSource;
+  note_id: string | null;
+  revision: number;
+  created_at: string;
+};
+
+export type VitalPoint = Pick<Vital, "local_date" | "measured_at" | "value" | "value2" | "context" | "source">;
+export type VitalTarget = { low: number; high: number; low2: number | null; high2: number | null; set_by: string };
+export type VitalsList = { readings: Vital[]; targets: Partial<Record<VitalKind, VitalTarget>>; is_owner: boolean; range: { from: string; to: string } };
+
+export type DayCounts = { date: string; taken: number; skipped: number; no_entry: number; due: number; upcoming: number };
+
+export type HealthSummary = {
+  patient: { id: string; display_name: string; time_zone: string; locale: Language };
+  is_owner: boolean;
+  range: { from: string; to: string };
+  doses: { days: DayCounts[]; taken: number; due: number; pct: number | null; full_days: string[]; past_days: number } | null;
+  notes: { count: number; recent: Note[] } | null;
+  vitals: {
+    latest: Partial<Record<VitalKind, Vital>>;
+    series: Record<VitalKind, VitalPoint[]>;
+    targets: Partial<Record<VitalKind, VitalTarget>>;
+  } | null;
+};
+
+export type ClinicianVisit = {
+  id: string;
+  status: VisitStatus;
+  starts_at: string;
+  ends_at: string;
+  patient_name: string;
+  patient_age: number | null;
+  patient_time_zone: string;
+  records_shared: number;
+  packet_ready: boolean;
 };
 
 export type GuideSource = { guide_id: string; title: string; body: string; app_path: string | null; version_no: number };
@@ -131,6 +188,15 @@ export type NoteProposal = {
   summary: { observed_on: string; body: string; date_how: string; date_label: string };
 };
 
+export type VitalReading = { kind: VitalKind; value: number; value2: number | null; context: SugarContext | null; unit: string; label: string };
+
+export type VitalProposal = {
+  id: string;
+  action: "save_vital";
+  expires_at: string;
+  summary: { readings: VitalReading[]; label: string; measured_at: string; time: string };
+};
+
 export type VoiceChoice = {
   occurrence_id: string;
   dose_action: "taken" | "skipped";
@@ -147,7 +213,7 @@ export type VoiceTurn = {
   speech_url: string;
   intent: string;
   display_text: string;
-  proposal?: DoseProposal | NoteProposal;
+  proposal?: DoseProposal | NoteProposal | VitalProposal;
   choices?: VoiceChoice[];
   notes?: Note[];
   sources?: GuideSource[];
@@ -164,7 +230,8 @@ export type ConfirmResult =
       display_text: string;
       speech_url: string;
     }
-  | { result: "note_saved"; note: Note; display_text: string; speech_url: string };
+  | { result: "note_saved"; note: Note; display_text: string; speech_url: string }
+  | { result: "vital_saved"; readings: Vital[]; display_text: string; speech_url: string };
 
 export type Grant = { id: string; scopes: Scope[]; relationship: string; created_at: string; grantee: string };
 export type PendingInvite = {
@@ -204,7 +271,7 @@ export type Visit = {
 };
 
 export type PacketRecords = {
-  patient: { display_name: string; time_zone: string; locale: Language } | null;
+  patient: { display_name: string; time_zone: string; locale: Language; age?: number | null } | null;
   notes: { id: string; observed_on: string; body: string; revision: number; source: string }[];
   schedule: {
     id: string;
@@ -224,6 +291,8 @@ export type PacketRecords = {
     no_entry: number;
     note: string;
   } | null;
+  dose_days?: DayCounts[];
+  vitals?: Pick<Vital, "id" | "kind" | "value" | "value2" | "context" | "local_date" | "source">[];
 };
 
 export type Preview = { preview: PacketRecords; preview_hash: string };

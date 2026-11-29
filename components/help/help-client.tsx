@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Phone, PhoneCall, PhoneOff, Trash2, UserPlus, XOctagon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { LifeBuoy, Phone, PhoneCall, PhoneOff, Trash2, UserPlus } from "lucide-react";
 import { api, ApiError, isUncertain } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { LOCALES } from "@/lib/format";
 import type { HelpAttempt, HelpContact, HelpState } from "@/lib/types";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
-import { Card, Notice, SimulatedBadge, btn, field } from "@/components/ui";
+import { Card, CardTitle, Chip, Notice, SimulatedBadge, Toggle, btn, field } from "@/components/ui";
 
 const ACTIVE: HelpState[] = ["scheduled", "dispatching"];
 
@@ -19,7 +20,15 @@ const ACTIVE: HelpState[] = ["scheduled", "dispatching"];
  * big Cancel, then shows only the state the API reports: "unknown" is "Not
  * confirmed", never success. No decorative motion on this screen.
  */
-export function HelpClient({ initialContacts, simulated }: { initialContacts: HelpContact[]; simulated: boolean }) {
+export function HelpClient({ initialContacts, simulated, autoStart = false }: {
+  initialContacts: HelpContact[];
+  simulated: boolean;
+  /** True only when the patient tapped "Get help" on Home: the countdown starts at once. */
+  autoStart?: boolean;
+}) {
+  const router = useRouter();
+  const started = useRef(false);
+  const [autoOn, setAutoOn] = useState(true);
   const t = useT();
   const lang = useLanguage();
   const [contacts, setContacts] = useState(initialContacts);
@@ -50,6 +59,16 @@ export function HelpClient({ initialContacts, simulated }: { initialContacts: He
       clearInterval(poll);
     };
   }, [attempt]);
+
+  // The Home "Get help" tap is the request: start the cancelable countdown
+  // once, then drop ?start from the URL so a reload never starts another.
+  useEffect(() => {
+    if (!autoStart || started.current) return;
+    started.current = true;
+    router.replace("/help");
+    if (auto) void start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function readAloud(name: string) {
     try {
@@ -132,109 +151,101 @@ export function HelpClient({ initialContacts, simulated }: { initialContacts: He
 
   const name = attempt?.recipient?.name ?? auto?.name ?? "";
   const remaining = attempt ? Math.max(0, Math.ceil((new Date(attempt.cancel_deadline).getTime() - now) / 1000)) : 0;
+  const tel = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
+  const counting = attempt?.state === "scheduled";
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* Direct native call: always visible, independent of everything else. */}
-      <div className="flex flex-col gap-3">
-        {primary ? (
-          <a
-            href={`tel:${primary.phone.replace(/[^\d+]/g, "")}`}
-            className="flex min-h-24 items-center justify-center gap-4 rounded-3xl bg-danger px-6 py-5 text-center text-3xl font-bold text-surface"
-          >
-            <Phone aria-hidden="true" className="size-10 shrink-0" />
-            <span className="flex flex-col">
-              {t.help.callContact(primary.name)}
-              <span className="text-xl font-semibold">{primary.phone}</span>
-            </span>
-          </a>
-        ) : (
-          <Notice kind="info">{t.help.noContact}</Notice>
-        )}
-        <a href="tel:112" className={`${btn.secondary} border-danger text-danger`}>
-          <PhoneCall aria-hidden="true" className="size-6" />
-          {t.help.emergency}
-        </a>
-      </div>
-
-      <Card aria-labelledby="auto-title">
-        <h2 id="auto-title" className="text-2xl font-bold">
-          {t.help.autoTitle}
-        </h2>
-        {simulated ? (
-          <p className="mt-2">
-            <SimulatedBadge label={t.help.simulatedLabel} />
-          </p>
-        ) : null}
-
-        {!attempt ? (
+    <div className="flex flex-col gap-8">
+      <section className="flex flex-col items-center gap-6 py-3 text-center">
+        {counting ? (
           <>
-            <p className="mt-2 text-lg">{auto ? t.help.autoHint(auto.name) : t.help.autoNone}</p>
-            {auto ? (
-              <button type="button" onClick={start} disabled={busy === "start"} className={`${btn.primary} mt-4 w-full`}>
-                <PhoneCall aria-hidden="true" className="size-6" />
-                {busy === "start" ? t.common.loading : t.help.start}
-              </button>
-            ) : null}
-          </>
-        ) : (
-          <div className="mt-3 flex flex-col gap-4">
-            {attempt.simulated ? <SimulatedBadge label={t.help.simulatedLabel} /> : null}
-            <p role="status" aria-live="assertive" className="text-2xl font-bold">
-              {attempt.state === "scheduled" && remaining > 0
-                ? t.help.countdown(name, remaining)
-                : attempt.state === "connected"
-                  ? t.help.connectedTo(name)
-                  : t.help.state[attempt.state]}
+            <div className="flex size-52 flex-col items-center justify-center rounded-full bg-danger-soft md:size-60" aria-hidden="true">
+              <PhoneCall className="mb-1 size-8 text-danger" />
+              <span className="font-display text-[4.444rem] leading-none font-semibold text-danger md:text-[5.333rem]">{remaining}</span>
+              <span className="text-lg font-bold text-danger">{t.v3.help.seconds}</span>
+            </div>
+            <p role="status" aria-live="assertive" className="font-display text-3xl font-semibold md:text-[1.889rem]">
+              {t.v3.help.calling(name)}
             </p>
-            {attempt.state === "scheduled" ? <p className="text-lg">{t.help.state.scheduled}</p> : null}
-            {attempt.state === "scheduled" ? (
-              <button
-                type="button"
-                onClick={cancel}
-                disabled={busy === "cancel"}
-                className="flex min-h-28 w-full items-center justify-center gap-3 rounded-3xl border-4 border-ink bg-surface text-4xl font-bold text-ink"
-              >
-                <XOctagon aria-hidden="true" className="size-12" />
+            <p className="text-xl text-ink-muted md:text-[1.222rem]">
+              <span className="sr-only">{t.help.countdown(name, remaining)}. </span>
+              {t.v3.help.willHear}
+            </p>
+            <div className="flex flex-wrap justify-center gap-4">
+              <button type="button" onClick={cancel} disabled={busy === "cancel"} className={`${btn.secondary} min-h-20 px-14 text-2xl`}>
                 {t.help.cancelBig}
               </button>
-            ) : null}
+              {attempt?.recipient ? (
+                <a href={tel(attempt.recipient.phone)} onClick={() => void cancel()} className={`${btn.primary} min-h-20 px-12 text-2xl`}>
+                  <Phone aria-hidden="true" className="size-7" />
+                  {t.v3.help.callNow}
+                </a>
+              ) : null}
+            </div>
+          </>
+        ) : attempt ? (
+          <>
+            <p role="status" aria-live="assertive" className="font-display text-3xl font-semibold">
+              {attempt.state === "connected" ? t.help.connectedTo(name) : t.help.state[attempt.state]}
+            </p>
+            {attempt.state === "dispatching" ? <p className="text-xl text-ink-muted">{t.v3.help.willHear}</p> : null}
             {!active ? (
-              <button
-                type="button"
-                className={btn.secondary}
-                onClick={() => {
-                  setAttempt(null);
-                  setMsg(null);
-                }}
-              >
+              <button type="button" className={btn.secondary} onClick={() => { setAttempt(null); setMsg(null); }}>
                 {attempt.state === "canceled" ? <PhoneOff aria-hidden="true" className="size-5" /> : null}
                 {t.help.startAgain}
               </button>
             ) : null}
-          </div>
+            {primary ? (
+              <a href={tel(primary.phone)} className={btn.primary}>
+                <Phone aria-hidden="true" className="size-6" />
+                {t.help.callContact(primary.name)}
+              </a>
+            ) : null}
+          </>
+        ) : auto ? (
+          <>
+            <p className="max-w-xl text-xl text-ink-muted">{t.help.autoHint(auto.name)}</p>
+            <button type="button" onClick={start} disabled={busy === "start"} className={`${btn.help} min-h-24 w-full max-w-xl text-[1.444rem]`}>
+              <LifeBuoy aria-hidden="true" className="size-9" />
+              {busy === "start" ? t.common.loading : t.v3.home.getHelp}
+            </button>
+            <a href={tel(auto.phone)} className={btn.secondary}>
+              <Phone aria-hidden="true" className="size-6" />
+              {t.help.callContact(auto.name)}
+            </a>
+          </>
+        ) : primary ? (
+          <a href={tel(primary.phone)} className={`${btn.help} min-h-24 w-full max-w-xl text-[1.444rem]`}>
+            <Phone aria-hidden="true" className="size-9" />
+            {t.help.callContact(primary.name)}
+          </a>
+        ) : (
+          <Notice kind="info">{t.help.noContact}</Notice>
         )}
-      </Card>
+        {attempt?.simulated || (simulated && !attempt) ? <SimulatedBadge label={t.help.simulatedLabel} /> : null}
+        <a href="tel:112" className="inline-flex min-h-touch items-center gap-2 text-lg font-bold text-accent underline-offset-4 hover:underline">
+          <PhoneCall aria-hidden="true" className="size-5" />
+          {t.v3.help.call112}
+        </a>
+      </section>
 
       {msg ? <Notice kind={msg.kind}>{msg.text}</Notice> : null}
 
-      <section aria-labelledby="contacts-title">
-        <h2 id="contacts-title" className="mb-3 text-2xl font-bold">
-          {t.help.contactsTitle}
-        </h2>
-        <ul className="flex flex-col gap-3">
+      <Card aria-labelledby="contacts-title">
+        <CardTitle id="contacts-title">{t.help.contactsTitle}</CardTitle>
+        <ul>
           {contacts.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-line bg-surface-muted px-5 py-4">
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 border-t-[1.5px] border-line py-4">
               <div>
                 <p className="text-xl font-bold">{c.name}</p>
                 <p className="text-lg">{c.phone}</p>
-                {c.auto_contact ? <p className="text-base font-semibold text-accent">{t.help.autoBadge}</p> : null}
+                {c.auto_contact ? <Chip tone="rose" className="mt-1">{t.help.autoBadge}</Chip> : null}
               </div>
               <div className="flex flex-wrap gap-2">
-                <a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`} className={btn.secondary} aria-label={t.help.callContact(c.name)}>
+                <a href={tel(c.phone)} className={`${btn.secondary} min-h-12 px-5`} aria-label={t.help.callContact(c.name)}>
                   <Phone aria-hidden="true" className="size-5" />
                 </a>
-                <button type="button" className={btn.secondary} disabled={busy === c.id || active} onClick={() => removeContact(c)}>
+                <button type="button" className={`${btn.secondary} min-h-12 px-5 text-lg`} disabled={busy === c.id || active} onClick={() => removeContact(c)}>
                   <Trash2 aria-hidden="true" className="size-5" />
                   {t.help.remove}
                 </button>
@@ -248,42 +259,31 @@ export function HelpClient({ initialContacts, simulated }: { initialContacts: He
               e.preventDefault();
               void addContact(e.currentTarget);
             }}
-            className="mt-4 flex flex-col gap-3 rounded-2xl border-2 border-dashed border-line px-5 py-4"
+            className="flex flex-col gap-4 rounded-2xl bg-surface-muted p-5"
           >
             <h3 className="text-xl font-bold">{t.help.addContact}</h3>
-            <div>
-              <label htmlFor="c-name" className={field.label}>
-                {t.help.contactName}
-              </label>
-              <input id="c-name" name="name" required maxLength={80} className={field.input} />
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="c-name" className={field.label}>{t.help.contactName}</label>
+                <input id="c-name" name="name" required maxLength={80} className={field.input} />
+              </div>
+              <div>
+                <label htmlFor="c-phone" className={field.label}>{t.help.phone}</label>
+                <input id="c-phone" name="phone" type="tel" required inputMode="tel" minLength={7} maxLength={20} placeholder="+91 98765 43210" className={field.input} />
+              </div>
             </div>
-            <div>
-              <label htmlFor="c-phone" className={field.label}>
-                {t.help.phone}
-              </label>
-              <input
-                id="c-phone"
-                name="phone"
-                type="tel"
-                required
-                inputMode="tel"
-                minLength={7}
-                maxLength={20}
-                placeholder="+91 98765 43210"
-                className={field.input}
-              />
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-lg font-bold">{t.help.autoContact}</span>
+              <input type="hidden" name="auto" value={autoOn ? "on" : ""} />
+              <Toggle label={t.help.autoContact} checked={autoOn} onChange={setAutoOn} />
             </div>
-            <label className="flex min-h-touch cursor-pointer items-center gap-3">
-              <input type="checkbox" name="auto" defaultChecked={!auto} className="size-7 accent-(--color-accent)" />
-              <span className="text-lg font-semibold">{t.help.autoContact}</span>
-            </label>
             <button type="submit" className={`${btn.primary} self-start`} disabled={busy === "add"}>
               <UserPlus aria-hidden="true" className="size-6" />
               {t.help.addContact}
             </button>
           </form>
         ) : null}
-      </section>
+      </Card>
     </div>
   );
 }

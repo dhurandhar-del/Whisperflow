@@ -13,6 +13,8 @@ from ..common import RequestKey, own_profile, readable_profile, scopes_for
 from ..db import actor_tx, audit
 from ..errors import APIError, conflict, not_found
 from ..identity.service import Actor, current_actor
+from ..vitals import store as vitals_store
+from .sharing import decorate
 
 router = APIRouter(prefix="/v2/notes", tags=["memory"])
 
@@ -51,7 +53,8 @@ def list_notes(
         if not owner and "notes" not in scopes_for(cur, actor, p["id"]):
             raise not_found()
         # RLS already limits family to shared, undeleted notes.
-        return {"notes": search_notes(cur, p["id"], q, on, from_, to), "is_owner": owner}
+        notes = decorate(cur, p["id"], search_notes(cur, p["id"], q, on, from_, to), owner)
+        return {"notes": notes, "is_owner": owner}
 
 
 class NoteIn(BaseModel):
@@ -77,7 +80,8 @@ def create_note(body: NoteIn, actor: Actor = Depends(current_actor), idempotency
         )
         note = cur.fetchone()
         audit(cur, actor.account_id, p["id"], "note.create", "health_note", note["id"])
-        return key.store({"note": note})
+        vitals_store.sync_note_readings(cur, actor.account_id, p, note)
+        return key.store({"note": decorate(cur, p["id"], [note], True)[0]})
 
 
 class NotePatch(BaseModel):
@@ -106,7 +110,9 @@ def update_note(note_id: UUID, body: NotePatch, actor: Actor = Depends(current_a
         )
         note = cur.fetchone()
         audit(cur, actor.account_id, p["id"], "note.update", "health_note", note_id)
-        return {"note": note}
+        if body.body is not None or body.observed_on is not None:
+            vitals_store.sync_note_readings(cur, actor.account_id, p, note)
+        return {"note": decorate(cur, p["id"], [note], True)[0]}
 
 
 @router.delete("/{note_id}")
@@ -125,6 +131,7 @@ def delete_note(note_id: UUID, expected_revision: int, actor: Actor = Depends(cu
             "update health_notes set deleted_at = now(), body = '[deleted]', shared_with_family = false,"
             " revision = revision + 1 where id = %s", (note_id,),
         )
+        vitals_store.drop_note_readings(cur, note_id)
         # Remove the note from any consultation packet that still carries it.
         cur.execute(
             "update visit_packets set snapshot = jsonb_set(snapshot, '{notes}', coalesce(("

@@ -10,6 +10,7 @@ import type { Draft, DraftItem, DraftWarning, Schedule } from "@/lib/types";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
 import { ItemCard } from "@/components/setup/item-card";
+import { ReadSummary } from "@/components/setup/read-summary";
 import { Card, LiveRegion, Notice, Spinner, btn } from "@/components/ui";
 
 type Phase = "choose" | "uploading" | "reading" | "failed" | "manual" | "review" | "published";
@@ -281,6 +282,8 @@ export function SetupClient({ initialSchedule }: { initialSchedule: Schedule }) 
               <p className="text-lg text-ink-muted">{t.setup.reviewHint}</p>
             </div>
           ) : null}
+
+          {phase === "review" ? <ReadSummary items={items} /> : null}
 
           {warnings.filter((w) => w.kind === "possible_duplicate").length ? (
             <section className="rounded-2xl border-2 border-warning bg-warning-soft px-5 py-4 text-warning" aria-labelledby="dup-title">
