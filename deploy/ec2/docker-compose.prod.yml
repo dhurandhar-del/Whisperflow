@@ -1,0 +1,80 @@
+# MediMantra v2 backend on a single EC2 host: PostgreSQL (AGE + pgvector),
+# Redis, the API, the outbox worker, and Caddy for automatic HTTPS.
+# Only Caddy publishes ports. Secrets come from ./.env (see .env.prod.example).
+name: medimantra
+services:
+  db:
+    build: ../../infra/postgres
+    image: medimantra/postgres-age-vector:16
+    command: ["postgres", "-c", "shared_preload_libraries=age"]
+    environment:
+      POSTGRES_USER: mm_owner
+      POSTGRES_PASSWORD: ${OWNER_DB_PASSWORD:?}
+      POSTGRES_DB: medimantra
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mm_owner -d medimantra"]
+      interval: 3s
+      retries: 40
+    volumes: [dbdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # One-shot: provision roles, apply migrations and policies, seed.
+  migrate:
+    build: ../../backend
+    image: medimantra/api:latest
+    command: ["python", "-m", "medimantra.migrate"]
+    env_file: .env
+    environment: &dburls
+      MM_OWNER_DATABASE_URL: postgresql://mm_owner:${OWNER_DB_PASSWORD}@db:5432/medimantra
+      MM_API_DATABASE_URL: postgresql://mm_api:${API_DB_PASSWORD:?}@db:5432/medimantra
+      MM_WORKER_DATABASE_URL: postgresql://mm_worker:${WORKER_DB_PASSWORD:?}@db:5432/medimantra
+      MM_RETRIEVAL_DATABASE_URL: postgresql://mm_retrieval:${RETRIEVAL_DB_PASSWORD:?}@db:5432/medimantra
+      MM_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    image: medimantra/api:latest
+    env_file: .env
+    environment:
+      <<: *dburls
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  worker:
+    image: medimantra/api:latest
+    command: ["python", "-m", "medimantra.workers.runner"]
+    env_file: .env
+    environment: *dburls
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.8-alpine
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  dbdata:
+  caddydata:
