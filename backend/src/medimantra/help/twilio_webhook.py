@@ -79,19 +79,47 @@ def _candidate_urls(request: Request, configured: str) -> list[str]:
     return list(dict.fromkeys(seen))
 
 
-async def _signed_form(request: Request, relay_id: UUID, kind: str) -> dict | None:
+def _call_is_ours(params: dict, expected_sid: str | None, expected_to: str | None) -> bool:
+    """For requests Twilio sends without a signature (trial accounts): genuine
+    only if it names our account and the exact call we placed for this
+    record. If that call id is not stored yet, ask Twilio's API whether the
+    call is ours and goes to the expected number."""
+    sid = params.get("CallSid", "")
+    if not sid or params.get("AccountSid") != settings().twilio_account_sid:
+        return False
+    if expected_sid:
+        return sid == expected_sid
+    if not expected_to:
+        return False
+    try:
+        call = twilio_calls.client().calls(sid).fetch()
+    except Exception:  # noqa: BLE001 - unknown call or Twilio unreachable: refuse
+        return False
+    return call.account_sid == settings().twilio_account_sid and call.to == twilio_calls.e164(expected_to)
+
+
+async def _verified_form(request: Request, url: str, expected_sid: str | None, expected_to: str | None) -> dict | None:
+    """Signed requests must carry a valid signature. Unsigned ones (trial
+    accounts) must match this exact call; see _call_is_ours."""
     form = await request.form()
     params = {k: str(v) for k, v in form.items()}
     signature = request.headers.get("x-twilio-signature", "")
-    candidates = _candidate_urls(request, twilio_calls.relay_url(relay_id, kind))
-    for url in candidates:
-        if twilio_calls.valid_signature(url, params, signature):
+    if signature:
+        if any(twilio_calls.valid_signature(u, params, signature) for u in _candidate_urls(request, url)):
             return params
-    # Diagnostics without values: which URLs were tried and which fields arrived.
-    log.warning("twilio relay webhook: bad signature; signature=%s content_type=%s fields=%s urls=%s headers=%s",
-                bool(signature), request.headers.get("content-type"), sorted(params), candidates,
-                sorted(request.headers.keys()))
+    elif _call_is_ours(params, expected_sid, expected_to):
+        return params
+    # Diagnostics without values.
+    log.warning("twilio webhook refused; signed=%s fields=%s", bool(signature), sorted(params))
     return None
+
+
+async def _signed_form(request: Request, relay_id: UUID, kind: str) -> dict | None:
+    with worker_tx() as cur:
+        cur.execute("select r.provider_ref, c.phone from help_relays r join help_contacts c on c.id = r.contact_id"
+                    " where r.id = %s", (relay_id,))
+        row = cur.fetchone() or {}
+    return await _verified_form(request, twilio_calls.relay_url(relay_id, kind), row.get("provider_ref"), row.get("phone"))
 
 
 @router.post("/relay/{relay_id}/twiml")
@@ -116,10 +144,11 @@ async def relay_script(relay_id: UUID, request: Request):
 @router.post("/alert/{attempt_id}/twiml")
 async def alert_script(attempt_id: UUID, request: Request):
     """Twilio fetches the Get help alert message."""
-    form = await request.form()
-    params = {k: str(v) for k, v in form.items()}
-    if not twilio_calls.valid_signature(twilio_calls.alert_url(attempt_id), params,
-                                        request.headers.get("x-twilio-signature", "")):
+    with worker_tx() as cur:
+        cur.execute("select a.provider_ref, c.phone from help_attempts a join help_contacts c on c.id = a.contact_id"
+                    " where a.id = %s", (attempt_id,))
+        row = cur.fetchone() or {}
+    if await _verified_form(request, twilio_calls.alert_url(attempt_id), row.get("provider_ref"), row.get("phone")) is None:
         return _xml(twilio_calls.reject_twiml(), 403)
     with worker_tx() as cur:
         cur.execute("select p.display_name from help_attempts a join patient_profiles p on p.id = a.patient_id"

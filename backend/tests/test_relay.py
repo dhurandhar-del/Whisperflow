@@ -148,3 +148,54 @@ def test_removing_a_used_contact_hides_it_and_keeps_history(make_user, run_jobs)
     # The new contact is the one "Call Ravi" now uses.
     t = turn(u, "Call Ravi, my sugar is high")
     assert t["proposal"]["summary"]["contact_id"] != old["id"]
+
+
+def test_unsigned_trial_requests_must_match_our_exact_call(make_user, run_jobs, twilio, app, owner):  # noqa: F811
+    """Twilio trial accounts send webhooks without X-Twilio-Signature. Those are
+    accepted only for our account and the exact call placed for this record."""
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from medimantra.config import settings
+
+    u = make_user(name="Kamala")
+    add_contact(u)
+    rid = confirm(u, turn(u, "Call Ravi, I fell in the bathroom")["proposal"]["id"])["relay"]["id"]
+    run_jobs(["relay_call"])
+    sid = list(twilio._calls.status)[-1]
+    ours = settings().twilio_account_sid
+    hook = TestClient(app, base_url="http://testserver")
+    script = lambda **p: hook.post(f"/v2/webhooks/twilio/relay/{rid}/twiml", data=p)  # noqa: E731
+
+    assert script(AccountSid=ours, CallSid=sid).status_code == 200  # the exact call: accepted
+    assert "I fell in the bathroom" in script(AccountSid=ours, CallSid=sid).text
+    assert script(AccountSid=ours, CallSid="CA" + "9" * 32).status_code == 403  # another call
+    assert script(AccountSid="AC" + "1" * 32, CallSid=sid).status_code == 403  # another account
+    assert script(CallSid=sid).status_code == 403  # no account
+    bad_sig = hook.post(f"/v2/webhooks/twilio/relay/{rid}/twiml", data={"AccountSid": ours, "CallSid": sid},
+                        headers={"X-Twilio-Signature": "forged"})
+    assert bad_sig.status_code == 403  # a wrong signature never falls back
+
+    # The reply webhook follows the same rule, and records the answer.
+    r = hook.post(f"/v2/webhooks/twilio/relay/{rid}/reply",
+                  data={"AccountSid": ours, "CallSid": sid, "SpeechResult": "haan main aa raha hoon"})
+    assert r.status_code == 200
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["response_status"] == "on_the_way"
+
+    # Call id not stored yet (a moment after placing the call): Twilio is asked.
+    owner.execute("update help_relays set provider_ref = null where id = %s", (rid,))
+
+    def fetch_ok(s):
+        return SimpleNamespace(fetch=lambda: SimpleNamespace(account_sid=ours, to="+919876500210", status="in-progress"))
+
+    import medimantra.providers.twilio_calls as tc
+    real = tc.client
+    tc.client = lambda: SimpleNamespace(calls=fetch_ok)
+    try:
+        assert script(AccountSid=ours, CallSid="CA" + "7" * 32).status_code == 200
+        tc.client = lambda: SimpleNamespace(calls=lambda s: SimpleNamespace(
+            fetch=lambda: SimpleNamespace(account_sid=ours, to="+911111111111", status="in-progress")))
+        assert script(AccountSid=ours, CallSid="CA" + "7" * 32).status_code == 403  # wrong destination
+    finally:
+        tc.client = real
