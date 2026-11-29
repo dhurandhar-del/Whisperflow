@@ -99,3 +99,41 @@ def test_voice_note_is_extracted(make_user, run_jobs, text):
     run_jobs(["note_extract"])
     facts = u.get("/v2/notes").json()["notes"][0]["facts"]
     assert facts["events"][0]["kind"] == "fall" and facts["vitals"][0]["value"] == 150
+
+
+def test_spoken_account_with_reading_is_saved_whole(make_user, run_jobs):
+    """Not just the BP: the whole account is the note, the BP goes to Vitals
+    and the details are extracted."""
+    u = make_user(name="Spoken")
+    t = u.post("/v2/voice/turns", json={"text": EXAMPLE}).json()
+    assert t["proposal"]["action"] == "save_note"
+    assert t["proposal"]["summary"]["body"] == EXAMPLE
+    assert "140/110" in t["display_text"]
+    u.post(f"/v2/voice/proposals/{t['proposal']['id']}/confirm", headers=u.key())
+    run_jobs(["note_extract"])
+    n = u.get("/v2/notes").json()["notes"][0]
+    assert n["body"] == EXAMPLE
+    assert n["facts"]["symptoms"][0]["body_part"] == "knee" and n["facts"]["events"][0]["kind"] == "doctor_visit"
+    assert [(r["kind"], r["value"], r["value2"]) for r in u.get("/v2/vitals").json()["readings"]] == [("bp", 140, 110)]
+
+
+def test_bare_reading_is_still_a_reading(make_user):
+    u = make_user(name="Bare")
+    t = u.post("/v2/voice/turns", json={"text": "BP 130 over 82"}).json()
+    assert t["proposal"]["action"] == "save_vital"
+
+
+def test_model_paraphrase_never_replaces_the_words(make_user, monkeypatch):
+    import medimantra.voice.service as svc
+
+    class Model:
+        name = "openai"
+
+        def decide(self, text, locale, medicines):
+            return {"intent": "save_note", "note_text": "knee pain", "date_text": None, "medicine": None,
+                    "time_of_day": None, "dose_action": None, "query": None}
+
+    monkeypatch.setattr(svc, "model_provider", lambda: Model())
+    words = "घुटने में बहुत दर्द रहा, शाम को आराम मिला"
+    t = make_user(name="Para").post("/v2/voice/turns", json={"text": words}).json()
+    assert t["proposal"]["summary"]["body"] == words

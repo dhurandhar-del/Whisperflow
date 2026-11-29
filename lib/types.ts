@@ -195,7 +195,13 @@ export type NoteProposal = {
   id: string;
   action: "save_note";
   expires_at: string;
-  summary: { observed_on: string; body: string; date_how: string; date_label: string };
+  summary: {
+    observed_on: string;
+    body: string;
+    date_how: string;
+    date_label: string;
+    readings?: { kind: VitalKind; value: number; value2: number | null; context: SugarContext | null }[];
+  };
 };
 
 export type VitalReading = { kind: VitalKind; value: number; value2: number | null; context: SugarContext | null; unit: string; label: string };

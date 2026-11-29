@@ -287,6 +287,7 @@ const en = {
       stopped: (n: string) => `Stopped ${n}`, side_effect: (n: string) => `Side effect: ${n}`, mentioned: (n: string) => n,
     },
     found: "Found in this note",
+    alsoVitals: (r: string) => `${r} will also be added to your vitals.`,
   },
   people: {
     title: "People you care for",
@@ -649,6 +650,7 @@ const hi: V3 = {
       stopped: (n) => `${n} बंद`, side_effect: (n) => `${n} का असर`, mentioned: (n) => n,
     },
     found: "इस नोट में मिला",
+    alsoVitals: (r) => `${r} आपकी रीडिंग में भी जुड़ जाएगी।`,
   },
   people: {
     title: "जिनकी आप देखभाल करते हैं",
@@ -1008,6 +1010,7 @@ const te: V3 = {
       stopped: (n) => `${n} ఆపారు`, side_effect: (n) => `${n} ప్రభావం`, mentioned: (n) => n,
     },
     found: "ఈ నోట్‌లో దొరికినవి",
+    alsoVitals: (r) => `${r} మీ రీడింగ్‌లలో కూడా చేరుతుంది.`,
   },
   people: {
     title: "మీరు చూసుకునే వ్యక్తులు",

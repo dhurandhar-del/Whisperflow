@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 from ..help.relay import CALL_RX, find_contact, issue_from
+from ..memory.extract import rules_extract
 from ..vitals.parse import parse_readings
 
 P = lambda *xs: re.compile("|".join(xs), re.IGNORECASE)
@@ -70,6 +71,17 @@ def strip_note_lead(text: str) -> str:
     return t.strip() or text.strip()
 
 
+def has_details(text: str) -> bool:
+    """More than a bare reading: a symptom, event or medicine, or a longer
+    account ("knee pain, went to the doctor, BP 140/110"). Such words are
+    kept whole as a note; its readings still go to Vitals."""
+    f = rules_extract(text)
+    if f["symptoms"] or f["events"] or f["medicines"]:
+        return True
+    rest = re.sub(r"[\d/.,:]+", " ", text)
+    return len(rest.split()) > 12
+
+
 def rule_decision(text: str, medicines: list[str], contacts: list[dict] | None = None) -> dict | None:
     t = norm(text)
     base = {"medicine": None, "time_of_day": time_of_day(t), "dose_action": None, "note_text": None,
@@ -86,6 +98,8 @@ def rule_decision(text: str, medicines: list[str], contacts: list[dict] | None =
     if SAVE_NOTE.search(t):
         return base | {"intent": "save_note", "note_text": strip_note_lead(t), "date_text": t}
     if parse_readings(t):
+        if has_details(t):
+            return base | {"intent": "save_note", "note_text": strip_note_lead(t), "date_text": t}
         return base | {"intent": "log_vital"}
     med = medicine_in(t, medicines)
     if FIND_NOTE.search(t) and not TAKEN.search(t):

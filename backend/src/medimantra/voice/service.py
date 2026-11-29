@@ -19,7 +19,7 @@ from ..providers.models import INTENTS, model_provider
 from ..schedules import logic
 from ..vitals.parse import parse_readings
 from . import replies
-from .router import rule_decision
+from .router import has_details, rule_decision, strip_note_lead
 
 log = logging.getLogger("medimantra.voice")
 
@@ -47,6 +47,8 @@ def decide(text: str, locale: str, medicines: list[str], contacts: list[dict] | 
         return {"intent": "unclear"}, "fallback"
     if d.get("intent") not in INTENTS:
         d = {"intent": "unclear"}
+    if d["intent"] == "log_vital" and has_details(text):
+        d = d | {"intent": "save_note", "date_text": d.get("date_text") or text}
     return d, "model"
 
 
@@ -169,12 +171,19 @@ def propose_note(cur, actor_id, p: dict, d: dict, text: str, loc: str) -> dict:
     on, how = dates.resolve(d.get("date_text") or text, today)
     if on > today:
         on, how = today, "default"
-    body = (d.get("note_text") or text).strip()[:2000]
+    # The patient's own words, whole: only a leading "note"/"remember" is
+    # dropped (never the model's paraphrase). Key details are extracted
+    # from this text after saving; readings in it also go to Vitals.
+    body = strip_note_lead(text)[:2000]
+    readings = [r.as_dict() for r in parse_readings(body)]
+    say = replies.say(loc, "confirm_note", date=replies.fmt_date(on, loc), text=body)
+    if readings:
+        say += " " + replies.say(loc, "note_readings", readings=replies.fmt_readings(readings, loc))
     prop = new_proposal(cur, actor_id, p["id"], "save_note", None, {"observed_on": str(on), "body": body, "date_how": how})
     return {
         "intent": "save_note",
-        "display_text": replies.say(loc, "confirm_note", date=replies.fmt_date(on, loc), text=body),
-        "proposal": {**prop, "summary": {"observed_on": on, "body": body, "date_how": how,
+        "display_text": say,
+        "proposal": {**prop, "summary": {"observed_on": on, "body": body, "date_how": how, "readings": readings,
                                          "date_label": replies.fmt_date(on, loc)}},
     }
 

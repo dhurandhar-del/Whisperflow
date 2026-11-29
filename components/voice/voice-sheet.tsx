@@ -60,7 +60,7 @@ export function VoiceProvider({ enabled, children }: { enabled: boolean; childre
             >
               <X aria-hidden="true" className="size-6" />
             </button>
-            {open ? <VoiceClient autoListen compact onCommitted={() => router.refresh()} /> : null}
+            {open ? <VoiceClient autoListen compact onCommitted={() => { router.refresh(); setTimeout(() => router.refresh(), 4000); }} /> : null}
           </div>
         </dialog>
       ) : null}

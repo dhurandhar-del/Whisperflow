@@ -10,6 +10,7 @@ import type { CallProposal, ConfirmResult, DoseProposal, NoteProposal, VitalProp
 import { RelayStatus } from "@/components/help/relay-status";
 import { LogoMark } from "@/components/brand";
 import { useLanguage, useT } from "@/components/i18n-provider";
+import { readingLabel } from "@/components/vitals/vitals-client";
 import { DoseStatusBadge } from "@/components/dose-status";
 import { Chip, LiveRegion, Notice, Spinner, btn, field } from "@/components/ui";
 
@@ -485,6 +486,11 @@ function TurnView({
             <>
               <p className="mt-1 text-xl font-bold">{t.voice.confirmNote(fmtDate(p.summary.observed_on, lang))}</p>
               <blockquote className="mt-2 border-l-4 border-accent pl-3 text-lg">{p.summary.body}</blockquote>
+              {p.summary.readings?.length ? (
+                <p className="mt-2 text-base font-bold text-leaf">
+                  {t.v3.facts.alsoVitals(p.summary.readings.map((r) => readingLabel(r, t)).join(" · "))}
+                </p>
+              ) : null}
               {p.summary.date_how !== "explicit" ? <p className="mt-2 text-base text-ink-muted">{t.voice.noteDateCheck}</p> : null}
             </>
           ) : (
