@@ -141,11 +141,12 @@ def reminder_deliver(payload: dict) -> None:
 
 def visit_book(payload: dict) -> None:
     with worker_tx() as cur:
-        cur.execute("select a.*, s.starts_at from appointments a join visit_slots s on s.id = a.slot_id where a.id = %s",
+        cur.execute("select a.*, s.starts_at, pr.account_id as clinician_account from appointments a"
+                    " join visit_slots s on s.id = a.slot_id join providers pr on pr.id = a.provider_id where a.id = %s",
                     (payload["appointment_id"],))
         a = cur.fetchone()
-    if not a or a["status"] != "requested":
-        return
+    if not a or a["status"] != "requested" or a["clinician_account"]:
+        return  # a doctor with a login decides it themselves
     out = simulated.book_consultation(str(a["id"]), str(a["starts_at"]))
     with worker_tx() as cur:
         if out.status in ("confirmed", "failed"):
@@ -251,6 +252,38 @@ def help_reconcile(payload: dict) -> None:
     raise Retry("call still ringing")
 
 
+def note_extract(payload: dict) -> None:
+    """Key details from a note (symptoms, events, medicines, readings). The
+    model call happens outside any transaction; a newer edit wins."""
+    from ..memory.extract import extract
+    from ..vitals import store as vitals_store
+    from ..vitals.parse import Reading
+
+    with worker_tx() as cur:
+        cur.execute("select n.*, p.locale, p.time_zone, p.account_id from health_notes n"
+                    " join patient_profiles p on p.id = n.patient_id where n.id = %s", (payload["note_id"],))
+        n = cur.fetchone()
+        if not n or n["deleted_at"] or n["revision"] != payload["revision"]:
+            return
+        cur.execute("select i.medicine_name from schedule_items i join schedule_versions v on v.id = i.schedule_version_id"
+                    " where v.patient_id = %s and v.valid_to is null", (n["patient_id"],))
+        meds = [r["medicine_name"] for r in cur.fetchall()]
+    facts, how = extract(n["body"], n["locale"], meds)
+    with worker_tx() as cur:
+        cur.execute("update health_notes set facts = %s, facts_revision = %s where id = %s and revision = %s"
+                    " and deleted_at is null returning id", (Jsonb(facts | {"by": how}), n["revision"], n["id"], n["revision"]))
+        if not cur.fetchone():
+            return  # edited or deleted meanwhile; that revision has its own job
+        cur.execute("select kind from vital_readings where note_id = %s and deleted_at is null", (n["id"],))
+        have = {r["kind"] for r in cur.fetchall()}
+        p = {"id": n["patient_id"], "time_zone": n["time_zone"]}
+        for v in facts["vitals"]:
+            if v["kind"] in have:
+                continue
+            vitals_store.insert_reading(cur, n["account_id"], p, Reading(v["kind"], v["value"], v.get("value2"), v.get("context")),
+                                        "note", vitals_store.note_time(p, n), n["id"])
+
+
 def relay_call(payload: dict) -> None:
     """Phone the contact and pass on the patient's message (Twilio), or
     simulate the contact's answer when no call provider is configured."""
@@ -338,6 +371,7 @@ HANDLERS = {
     "help_dispatch": help_dispatch,
     "help_reconcile": help_reconcile,
     "relay_call": relay_call,
+    "note_extract": note_extract,
     "relay_simulate": relay_simulate,
     "relay_reconcile": relay_reconcile,
     "maintenance": maintenance,

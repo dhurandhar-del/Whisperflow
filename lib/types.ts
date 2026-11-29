@@ -119,8 +119,18 @@ export type Note = {
   updated_at: string;
   /** Owner only: who can see this note right now. */
   shared_with?: { kind: "family" | "clinician"; name: string }[];
+  /** Key details extracted in the background (empty until then). */
+  facts?: NoteFacts;
   /** Readings found in the note's text. */
   vitals?: { id: string; kind: VitalKind; value: number; value2: number | null; context: SugarContext | null }[];
+};
+
+export type NoteFacts = {
+  symptoms?: { kind: string; body_part: string | null; severity: "mild" | "moderate" | "severe" | null; label: string | null }[];
+  events?: { kind: string; label: string | null }[];
+  medicines?: { name: string; action: string }[];
+  vitals?: { kind: VitalKind; value: number; value2: number | null; context: SugarContext | null }[];
+  by?: "rules" | "rules+model";
 };
 
 export type VitalKind = "bp" | "sugar" | "pulse" | "weight";
@@ -279,7 +289,32 @@ export type Slot = {
   simulated: boolean;
 };
 
-export type VisitStatus = "requested" | "confirmed" | "canceled" | "failed";
+export type VisitStatus = "requested" | "confirmed" | "canceled" | "failed" | "declined";
+
+export type Doctor = {
+  id: string;
+  display_name: string;
+  specialty: string;
+  simulated: boolean;
+  open_slots: number;
+  next_open: string | null;
+};
+
+/** One slot on the doctor's own calendar: free, or with the request/booking on it. */
+export type CalendarSlot = {
+  slot_id: string;
+  starts_at: string;
+  ends_at: string;
+  appointment_id: string | null;
+  status: "requested" | "confirmed" | null;
+  requested_at: string | null;
+  patient_name: string | null;
+  patient_age: number | null;
+  patient_time_zone: string | null;
+  patient_note: string | null;
+  records_shared: number;
+  packet_ready: boolean;
+};
 
 export type Visit = {
   id: string;
@@ -291,6 +326,10 @@ export type Visit = {
   display_name: string;
   specialty: string;
   simulated: boolean;
+  provider_id: string;
+  patient_note: string | null;
+  doctor_note: string | null;
+  decided_at: string | null;
   packet_id: string | null;
   packet_revoked_at: string | null;
 };

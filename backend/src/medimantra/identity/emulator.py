@@ -110,7 +110,13 @@ DEMO_PHONES = {
     "919876543211": ("sunita.demo@example.com", "Sunita Sharma"),
     "919876543212": ("ravi.demo@example.com", "Ravi Kumar"),
     "919876543213": ("priya.demo@example.com", "Priya Kumar"),
+    "919876543214": ("ramesh.demo@example.com", "Ramesh Gupta"),
+    "919876543215": ("fatima.demo@example.com", "Fatima Sheikh"),
+    "919876543216": ("venkat.demo@example.com", "Venkat Rao"),
     "919876543220": ("meera.rao@clinic.example.com", "Dr. Meera Rao"),
+    "919876543221": ("kavita.menon@clinic.example.com", "Dr. Kavita Menon"),
+    "919876543222": ("farhan.qureshi@clinic.example.com", "Dr. Farhan Qureshi"),
+    "919876543223": ("neha.kapoor@clinic.example.com", "Dr. Neha Kapoor"),
 }
 OTP_TTL = 300
 OTP_MAX_TRIES = 5

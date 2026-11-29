@@ -3,7 +3,11 @@
 Booking reserves the slot inside a transaction (one active reservation per
 slot), captures the patient-approved packet snapshot in the same
 transaction, then asks the provider through the outbox. Status only moves
-forward: requested -> confirmed | failed | canceled.
+forward: requested -> confirmed | declined | failed | canceled.
+
+A doctor with an account approves or declines each request from their
+calendar (with the patient's optional note). Providers without an account
+are asked through the simulated consultation provider instead.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import psycopg
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
@@ -26,13 +30,39 @@ from ..vitals import store as vitals_store
 
 router = APIRouter(prefix="/v2/visits", tags=["visits"])
 
-RANK = {"requested": 0, "canceled": 1, "failed": 1, "confirmed": 1}
+RANK = {"requested": 0, "canceled": 1, "failed": 1, "confirmed": 1, "declined": 1}
+OPEN = ("s.starts_at > now() + interval '30 minutes' and s.starts_at < now() + interval '10 days'"
+        " and pr.verified and not mm.slot_reserved(s.id)")
+
+
+@router.get("/doctors")
+def doctors(actor: Actor = Depends(current_actor)):
+    """Every verified doctor, with how many times are free and the next one."""
+    with actor_tx(actor.account_id) as cur:
+        p = own_profile(cur, actor)
+        cur.execute(
+            "select pr.id, pr.display_name, pr.specialty, pr.simulated,"
+            f" count(s.id) filter (where {OPEN}) as open_slots,"
+            f" min(s.starts_at) filter (where {OPEN}) as next_open"
+            " from providers pr left join visit_slots s on s.provider_id = pr.id"
+            " where pr.verified group by pr.id order by next_open nulls last, pr.display_name"
+        )
+        return {"time_zone": p["time_zone"], "doctors": cur.fetchall()}
 
 
 @router.get("/slots")
-def slots(actor: Actor = Depends(current_actor)):
+def slots(actor: Actor = Depends(current_actor), provider_id: UUID | None = Query(default=None)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
+        if provider_id:
+            # One doctor's free times for the next ten days.
+            cur.execute(
+                "select s.id, s.starts_at, s.ends_at, pr.id as provider_id, pr.display_name, pr.specialty, pr.simulated"
+                f" from visit_slots s join providers pr on pr.id = s.provider_id where pr.id = %s and {OPEN}"
+                " order by s.starts_at limit 300",
+                (provider_id,),
+            )
+            return {"time_zone": p["time_zone"], "slots": cur.fetchall()}
         # Up to 24 open slots per doctor, so one busy calendar never hides another.
         cur.execute(
             "select id, starts_at, ends_at, provider_id, display_name, specialty, simulated from ("
@@ -116,6 +146,7 @@ def preview(body: PreviewIn, actor: Actor = Depends(current_actor)):
 class BookIn(PreviewIn):
     slot_id: UUID
     preview_hash: str = Field(min_length=10, max_length=100)
+    note: str | None = Field(default=None, max_length=500)
 
 
 @router.post("", status_code=201)
@@ -144,8 +175,9 @@ def book(body: BookIn, actor: Actor = Depends(current_actor), idempotency_key: s
             if not slot or not slot["verified"] or slot["starts_at"] <= datetime.now(UTC):
                 raise not_found("slot_not_found")
             cur.execute(
-                "insert into appointments (patient_id, slot_id, provider_id) values (%s,%s,%s) returning *",
-                (p["id"], slot["id"], slot["provider_id"]),
+                "insert into appointments (patient_id, slot_id, provider_id, patient_note) values (%s,%s,%s,%s)"
+                " returning *",
+                (p["id"], slot["id"], slot["provider_id"], (body.note or "").strip() or None),
             )
             appt = cur.fetchone()
             cur.execute(
@@ -163,19 +195,23 @@ def book(body: BookIn, actor: Actor = Depends(current_actor), idempotency_key: s
             for v in snap["vitals"]:
                 cur.execute("insert into packet_items (packet_id, kind, record_id, revision) values (%s,'vital',%s,%s)",
                             (packet["id"], v["id"], v["revision"]))
-            enqueue(cur, "visit_book", f"book:{appt['id']}", {"appointment_id": str(appt["id"])}, p["id"])
+            if not slot["clinician_account"]:
+                # No doctor login to approve it: ask the consultation provider.
+                enqueue(cur, "visit_book", f"book:{appt['id']}", {"appointment_id": str(appt["id"])}, p["id"])
             audit(cur, actor.account_id, p["id"], "visit.request", "appointment", appt["id"])
             return key.store({"appointment": _view(appt, slot), "packet_id": packet["id"]})
     except psycopg.errors.UniqueViolation as e:
         if "appointments_one_active_per_slot" in str(e):
             with actor_tx(actor.account_id) as cur:
-                p = own_profile(cur, actor)
-            raise conflict("slot_taken", slots=slots(actor)["slots"][:6])
+                cur.execute("select provider_id from visit_slots where id = %s", (body.slot_id,))
+                prov = cur.fetchone()
+            # The same doctor's other free times first.
+            raise conflict("slot_taken", slots=slots(actor, prov["provider_id"] if prov else None)["slots"][:6])
         raise
 
 
 def _view(a: dict, slot: dict | None = None) -> dict:
-    v = {k: a[k] for k in ("id", "status", "slot_id", "provider_id", "created_at", "updated_at")}
+    v = {k: a[k] for k in ("id", "status", "slot_id", "provider_id", "patient_note", "created_at", "updated_at")}
     if slot:
         v["starts_at"] = slot["starts_at"]
     return v
@@ -186,7 +222,8 @@ def list_visits(actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
         cur.execute(
-            "select a.id, a.status, a.created_at, a.updated_at, s.starts_at, s.ends_at, pr.display_name, pr.specialty,"
+            "select a.id, a.status, a.created_at, a.updated_at, a.patient_note, a.doctor_note, a.decided_at,"
+            " s.starts_at, s.ends_at, a.provider_id, pr.display_name, pr.specialty,"
             " pr.simulated, vp.id as packet_id, vp.revoked_at as packet_revoked_at"
             " from appointments a join visit_slots s on s.id = a.slot_id join providers pr on pr.id = a.provider_id"
             " left join visit_packets vp on vp.appointment_id = a.id"
@@ -264,3 +301,35 @@ def clinician_visits(actor: Actor = Depends(current_actor)):
         # without health content; the packet needs a confirmed visit (RLS).
         cur.execute("select * from mm.clinician_visits()")
         return {"visits": cur.fetchall()}
+
+
+@clinician.get("/calendar")
+def clinician_calendar(actor: Actor = Depends(current_actor), days: int = Query(default=7, ge=1, le=14)):
+    """The doctor's own slots from today, each free, requested or booked."""
+    if actor.kind != "clinician":
+        raise APIError(403, "forbidden")
+    tz = ZoneInfo("Asia/Kolkata")
+    start = datetime.combine(datetime.now(tz).date(), datetime.min.time(), tz)
+    with actor_tx(actor.account_id) as cur:
+        cur.execute("select * from mm.clinician_calendar(%s, %s)", (start, start + timedelta(days=days)))
+        rows = cur.fetchall()
+    return {"time_zone": "Asia/Kolkata", "slots": rows,
+            "requests": [r for r in rows if r["status"] == "requested" and r["starts_at"] > datetime.now(UTC)]}
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+    note: str | None = Field(default=None, max_length=300)
+
+
+@clinician.post("/visits/{appointment_id}/decision")
+def decide(appointment_id: UUID, body: DecisionIn, actor: Actor = Depends(current_actor)):
+    if actor.kind != "clinician":
+        raise APIError(403, "forbidden")
+    with actor_tx(actor.account_id) as cur:
+        cur.execute("select * from mm.clinician_decide(%s, %s, %s)", (appointment_id, body.approve, body.note))
+        row = cur.fetchone()
+        if not row:
+            raise conflict("not_pending")
+        audit(cur, actor.account_id, row["patient_id"], f"visit.{row['status']}", "appointment", appointment_id)
+    return {"appointment": {"id": row["id"], "status": row["status"]}}

@@ -13,12 +13,20 @@ const DEMO = {
   patients: [
     { email: "kamala.demo@example.com", name: "Kamala Devi", note: "English" },
     { email: "sunita.demo@example.com", name: "Sunita Sharma", note: "हिन्दी" },
+    { email: "ramesh.demo@example.com", name: "Ramesh Gupta", note: "हिन्दी · diabetes" },
+    { email: "fatima.demo@example.com", name: "Fatima Sheikh", note: "English · knee" },
+    { email: "venkat.demo@example.com", name: "Venkat Rao", note: "తెలుగు · elder care" },
   ],
   family: [
     { email: "ravi.demo@example.com", name: "Ravi Kumar", note: "Kamala’s son" },
     { email: "priya.demo@example.com", name: "Priya Kumar", note: "Kamala’s daughter" },
   ],
-  clinicians: [{ email: "meera.rao@clinic.example.com", name: "Dr. Meera Rao", note: "General physician" }],
+  clinicians: [
+    { email: "meera.rao@clinic.example.com", name: "Dr. Meera Rao", note: "General physician" },
+    { email: "kavita.menon@clinic.example.com", name: "Dr. Kavita Menon", note: "Orthopaedics" },
+    { email: "farhan.qureshi@clinic.example.com", name: "Dr. Farhan Qureshi", note: "Diabetes" },
+    { email: "neha.kapoor@clinic.example.com", name: "Dr. Neha Kapoor", note: "Elder care" },
+  ],
 } as const;
 type DemoGroup = keyof typeof DEMO;
 

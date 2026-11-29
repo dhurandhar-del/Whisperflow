@@ -14,10 +14,10 @@ def prepare(u, note_ids=None):
     return r.json()
 
 
-def book(u, slot_id, preview, note_ids=None):
+def book(u, slot_id, preview, note_ids=None, note=None):
     return u.post("/v2/visits", headers=u.key(), json={
         "slot_id": slot_id, "note_ids": note_ids or [], "include_schedule": True, "include_doses": True,
-        "preview_hash": preview["preview_hash"]})
+        "preview_hash": preview["preview_hash"], "note": note})
 
 
 def clinician(make_user, owner, email="asha.rao@clinic.example.com"):
@@ -38,6 +38,25 @@ def slot_for(u, provider_name="Asha"):
     return next(s for s in slots if provider_name in s["display_name"])
 
 
+def partner_slot(u, owner):
+    """A provider with no doctor login: booked through the simulated consultation provider."""
+    from datetime import UTC, datetime, timedelta
+
+    prov = owner.execute("select id from providers where display_name = 'Partner Clinic'").fetchone()
+    if not prov:
+        prov = owner.execute("insert into providers (display_name, specialty, verified, simulated)"
+                             " values ('Partner Clinic', 'General physician', true, true) returning id").fetchone()
+    start = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(days=2)
+    for h in range(12):
+        owner.execute("insert into visit_slots (provider_id, starts_at, ends_at) values (%s,%s,%s) on conflict do nothing",
+                      (prov["id"], start + timedelta(hours=h), start + timedelta(hours=h, minutes=30)))
+    return u.get("/v2/visits/slots", params={"provider_id": str(prov["id"])}).json()["slots"][0]
+
+
+def approve(doc, appt, yes=True, note=None):
+    return doc.post(f"/v2/clinician/visits/{appt}/decision", json={"approve": yes, "note": note})
+
+
 def test_booking_confirmed_and_packet_scoped(make_user, owner, run_jobs):
     u = make_user(name="Visit")
     u.publish([{"medicine_name": "Telma 40", "times": ["08:00"]}])
@@ -50,9 +69,11 @@ def test_booking_confirmed_and_packet_scoped(make_user, owner, run_jobs):
     assert r.status_code == 201 and r.json()["appointment"]["status"] == "requested"
     appt = r.json()["appointment"]["id"]
     doc = clinician(make_user, owner)
-    # Not visible before confirmation.
+    # Not visible before the doctor approves.
     assert doc.get(f"/v2/visits/{appt}/packet").status_code == 404
-    run_jobs(["visit_book"])
+    run_jobs(["visit_book"])  # a doctor with a login decides; nothing is auto-confirmed
+    assert u.get("/v2/visits").json()["visits"][0]["status"] == "requested"
+    assert approve(doc, appt).json()["appointment"]["status"] == "confirmed"
     assert u.get("/v2/visits").json()["visits"][0]["status"] == "confirmed"
     packet = doc.get(f"/v2/visits/{appt}/packet")
     assert packet.status_code == 200
@@ -93,9 +114,9 @@ def test_material_change_requires_fresh_preview(make_user):
     assert r.json()["error"]["detail"]["preview"]["notes"][0]["body"] == "Cough and fever"
 
 
-def test_failed_booking_releases_slot(make_user, run_jobs):
+def test_failed_booking_releases_slot(make_user, run_jobs, owner):
     u = make_user(name="Fail")
-    s = slot_for(u)
+    s = partner_slot(u, owner)
     appt = book(u, s["id"], prepare(u)).json()["appointment"]["id"]
     simulated.OVERRIDES[f"booking:{appt}"] = "failed"
     try:
@@ -103,7 +124,7 @@ def test_failed_booking_releases_slot(make_user, run_jobs):
     finally:
         simulated.OVERRIDES.pop(f"booking:{appt}")
     assert u.get("/v2/visits").json()["visits"][0]["status"] == "failed"
-    assert s["id"] in [x["id"] for x in u.get("/v2/visits/slots").json()["slots"]]
+    assert s["id"] in [x["id"] for x in u.get("/v2/visits/slots", params={"provider_id": s["provider_id"]}).json()["slots"]]
 
 
 def _webhook(u_client, provider, event):
@@ -115,7 +136,7 @@ def _webhook(u_client, provider, event):
 
 def test_unknown_outcome_reconciled_by_signed_webhook(make_user, owner, run_jobs):
     u = make_user(name="Unknown")
-    appt = book(u, slot_for(u)["id"], prepare(u)).json()["appointment"]["id"]
+    appt = book(u, partner_slot(u, owner)["id"], prepare(u)).json()["appointment"]["id"]
     simulated.OVERRIDES[f"booking:{appt}"] = "unknown"
     try:
         run_jobs(["visit_book"])
@@ -146,9 +167,9 @@ def test_deleted_note_leaves_packet(make_user, owner, run_jobs):
     n = u.post("/v2/notes", headers=u.key(), json={"observed_on": "2026-01-03", "body": "Remove me"}).json()["note"]
     pv = prepare(u, [n["id"]])
     appt = book(u, slot_for(u)["id"], pv, [n["id"]]).json()["appointment"]["id"]
-    run_jobs(["visit_book"])
-    u.delete(f"/v2/notes/{n['id']}", params={"expected_revision": 1})
     doc = clinician(make_user, owner)
+    approve(doc, appt)
+    u.delete(f"/v2/notes/{n['id']}", params={"expected_revision": 1})
     assert doc.get(f"/v2/visits/{appt}/packet").json()["records"]["notes"] == []
 
 
@@ -157,3 +178,43 @@ def test_export_contains_own_records(make_user):
     u.post("/v2/notes", headers=u.key(), json={"observed_on": "2026-01-03", "body": "Exported"})
     e = u.get("/v2/me/export").json()
     assert e["profile"]["display_name"] == "Exporter" and e["health_notes"][0]["body"] == "Exported"
+
+
+def test_request_flow_doctor_list_note_and_decision(make_user, owner):
+    u = make_user(name="Requester")
+    docs = u.get("/v2/visits/doctors").json()["doctors"]
+    vikram = next(d for d in docs if "Vikram" in d["display_name"])
+    assert vikram["open_slots"] > 0 and vikram["next_open"]
+    free = u.get("/v2/visits/slots", params={"provider_id": vikram["id"]}).json()["slots"]
+    assert free and {s["provider_id"] for s in free} == {vikram["id"]}
+    r = book(u, free[0]["id"], prepare(u), note="Chest feels tight when climbing stairs")
+    assert r.status_code == 201 and r.json()["appointment"]["status"] == "requested"
+    appt = r.json()["appointment"]["id"]
+    # The slot is no longer free for anyone.
+    assert free[0]["id"] not in [s["id"] for s in u.get("/v2/visits/slots", params={"provider_id": vikram["id"]}).json()["slots"]]
+
+    doc = clinician(make_user, owner, "vikram.sethi@clinic.example.com")
+    cal = doc.get("/v2/clinician/calendar").json()
+    req = next(x for x in cal["requests"] if x["appointment_id"] == appt)
+    assert req["patient_name"] == "Requester" and req["patient_note"] == "Chest feels tight when climbing stairs"
+    assert any(x["appointment_id"] is None for x in cal["slots"])  # free slots are on the calendar too
+    # Another doctor cannot decide it; a patient cannot either.
+    asha = clinician(make_user, owner)
+    assert approve(asha, appt).status_code == 409
+    assert u.post(f"/v2/clinician/visits/{appt}/decision", json={"approve": True}).status_code == 403
+    assert approve(doc, appt).json()["appointment"]["status"] == "confirmed"
+    assert approve(doc, appt).status_code == 409  # only once
+    v = u.get("/v2/visits").json()["visits"][0]
+    assert v["status"] == "confirmed" and v["patient_note"] == "Chest feels tight when climbing stairs"
+    assert doc.get(f"/v2/visits/{appt}/packet").status_code == 200
+
+
+def test_declined_request_frees_the_slot(make_user, owner):
+    u = make_user(name="Declined")
+    s = slot_for(u, "Vikram")
+    appt = book(u, s["id"], prepare(u)).json()["appointment"]["id"]
+    doc = clinician(make_user, owner, "vikram.sethi@clinic.example.com")
+    assert approve(doc, appt, yes=False, note="On leave that day, please pick Friday").json()["appointment"]["status"] == "declined"
+    v = u.get("/v2/visits").json()["visits"][0]
+    assert v["status"] == "declined" and v["doctor_note"] == "On leave that day, please pick Friday"
+    assert s["id"] in [x["id"] for x in u.get("/v2/visits/slots", params={"provider_id": s["provider_id"]}).json()["slots"]]

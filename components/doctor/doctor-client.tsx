@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarClock, Check, Eye, ShieldOff, Video, XCircle } from "lucide-react";
+import { CalendarClock, Check, ChevronLeft, Eye, ShieldOff, Stethoscope, Video, XCircle } from "lucide-react";
 import { api, ApiError, isUncertain } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
-import { fmtDate, fmtDateTime, fmtTimeIn } from "@/lib/format";
-import type { Note, Packet, Preview, Slot, Visit, VisitStatus } from "@/lib/types";
+import { dateIn, fmtDate, fmtDateTime, fmtTimeIn } from "@/lib/format";
+import type { Doctor, Note, Packet, Preview, Slot, Visit, VisitStatus } from "@/lib/types";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
 import { PacketView } from "@/components/packet-view";
-import { Card, CardTitle, Chip, LiveRegion, Notice, Spinner, btn, type ChipTone } from "@/components/ui";
+import { Card, CardTitle, Chip, LiveRegion, Notice, Spinner, btn, field, type ChipTone } from "@/components/ui";
 
-const STATUS_TONE: Record<VisitStatus, ChipTone> = { requested: "rose", confirmed: "leaf", canceled: "neutral", failed: "coral" };
+const STATUS_TONE: Record<VisitStatus, ChipTone> = { requested: "amber", confirmed: "leaf", canceled: "neutral", failed: "coral", declined: "coral" };
 const JOIN_EARLY_MS = 10 * 60 * 1000;
 
 const isLive = (v: Visit) => (v.status === "requested" || v.status === "confirmed") && new Date(v.ends_at) > new Date();
@@ -19,25 +19,29 @@ const isLive = (v: Visit) => (v.status === "requested" || v.status === "confirme
 /**
  * The patient's doctor screen. With an upcoming visit: when and with whom,
  * Join call (opens 10 minutes before), Change time, and exactly what the
- * doctor will see. Without one: pick a slot, tick what to share, preview,
- * and book with that preview's hash.
+ * doctor will see. Booking: choose a doctor, pick one of their free times,
+ * add an optional note, tick what to share, preview, and send the request
+ * with that preview's hash. The doctor approves it from their calendar.
  */
 export function DoctorClient({
   timeZone,
-  initialSlots,
+  doctors,
   initialVisits,
   notes,
   upcomingPacket,
 }: {
   timeZone: string;
-  initialSlots: Slot[];
+  doctors: Doctor[];
   initialVisits: Visit[];
   notes: Note[];
   upcomingPacket: Packet | null;
 }) {
   const t = useT();
   const lang = useLanguage();
-  const [slots, setSlots] = useState(initialSlots);
+  const [doctorId, setDoctorId] = useState<string | null>(null);
+  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [requestNote, setRequestNote] = useState("");
+  const [showBooking, setShowBooking] = useState(false);
   const [visits, setVisits] = useState(initialVisits);
   const [packet, setPacket] = useState(upcomingPacket);
   const [slotId, setSlotId] = useState<string | null>(null);
@@ -51,6 +55,20 @@ export function DoctorClient({
   const bookKey = useRequestKey();
 
   const upcoming = visits.filter(isLive).sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0] ?? null;
+  const doctor = doctors.find((d) => d.id === doctorId) ?? null;
+
+  async function loadSlots(id: string) {
+    const s = await api<{ slots: Slot[] }>(`/v2/visits/slots?provider_id=${encodeURIComponent(id)}`).catch(() => null);
+    setSlots(s ? s.slots : []);
+  }
+
+  function chooseDoctor(id: string | null) {
+    setDoctorId(id);
+    setSlotId(null);
+    setSlots(null);
+    bookKey.reset();
+    if (id) void loadSlots(id);
+  }
   const earlier = visits.filter((v) => v.id !== upcoming?.id);
 
   const selection = () => ({
@@ -89,12 +107,17 @@ export function DoctorClient({
     setBusy("book");
     setMsg(null);
     try {
-      await api("/v2/visits", { json: { ...selection(), slot_id: slotId, preview_hash: preview.preview_hash }, key: bookKey.get() });
+      await api("/v2/visits", {
+        json: { ...selection(), slot_id: slotId, preview_hash: preview.preview_hash, note: requestNote.trim() || null },
+        key: bookKey.get(),
+      });
       bookKey.reset();
-      setMsg({ kind: "success", text: t.doctor.booked });
+      setMsg({ kind: "success", text: t.v3.appt.sent(doctor?.display_name ?? "") });
       setPreview(null);
       setSlotId(null);
-      setSlots((all) => all.filter((s) => s.id !== slotId));
+      setRequestNote("");
+      setShowBooking(false);
+      chooseDoctor(null);
       await reloadVisits();
     } catch (e) {
       if (isUncertain(e)) {
@@ -110,8 +133,7 @@ export function DoctorClient({
       } else if (err?.code === "preview_stale") {
         setPreview({ preview: err.detail.preview as Preview["preview"], preview_hash: err.detail.preview_hash as string });
       } else if (err?.code === "slot_not_found") {
-        const s = await api<{ slots: Slot[] }>("/v2/visits/slots").catch(() => null);
-        if (s) setSlots(s.slots);
+        if (doctorId) await loadSlots(doctorId);
         setSlotId(null);
       }
     } finally {
@@ -128,9 +150,10 @@ export function DoctorClient({
       await api(`/v2/visits/${v.id}/${action === "revoke" ? "packet/revoke" : "cancel"}`, { method: "POST" });
       setMsg({ kind: "success", text: action === "revoke" ? t.doctor.revokedDone : t.doctor.canceled });
       await reloadVisits();
-      if (action !== "revoke") {
-        const s = await api<{ slots: Slot[] }>("/v2/visits/slots").catch(() => null);
-        if (s) setSlots(s.slots);
+      if (action !== "revoke" && doctorId) await loadSlots(doctorId);
+      if (action === "change") {
+        setShowBooking(true);
+        chooseDoctor(v.provider_id);
       }
     } catch (e) {
       setMsg({ kind: "error", text: errorText(t, e instanceof ApiError ? e.code : null) });
@@ -189,9 +212,21 @@ export function DoctorClient({
             )}
           </Card>
         </div>
+      ) : null}
+
+      {upcoming && !showBooking ? (
+        <button type="button" onClick={() => setShowBooking(true)} className={`${btn.secondary} self-start`}>
+          <CalendarClock aria-hidden="true" className="size-6" />
+          {t.v3.appt.bookAnother}
+        </button>
       ) : (
         <BookingFlow
           timeZone={timeZone}
+          doctors={doctors}
+          doctor={doctor}
+          onDoctor={chooseDoctor}
+          requestNote={requestNote}
+          onRequestNote={setRequestNote}
           slots={slots}
           slotId={slotId}
           onSlot={(id) => {
@@ -223,9 +258,14 @@ export function DoctorClient({
           <ul aria-labelledby="visits-title">
             {earlier.map((v) => (
               <li key={v.id} className="flex flex-wrap items-center justify-between gap-3 border-t-[1.5px] border-line py-4">
-                <div>
+                <div className="min-w-0 flex-1">
                   <p className="text-lg font-bold">{fmtDateTime(v.starts_at, lang, timeZone)}</p>
                   <p className="text-base text-ink-muted">{t.doctor.with(v.display_name, v.specialty)}</p>
+                  {v.patient_note ? <p className="mt-1 text-base">{t.v3.appt.yourNote}: {v.patient_note}</p> : null}
+                  {v.doctor_note ? <p className="mt-1 text-base font-bold">{t.v3.appt.doctorNote}: {v.doctor_note}</p> : null}
+                  {v.status === "declined" && new Date(v.starts_at) > new Date() ? (
+                    <p className="mt-1 text-base text-danger">{t.v3.appt.declinedHint}</p>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Chip tone={STATUS_TONE[v.status]}>{t.doctor.visitStatus[v.status]}</Chip>
@@ -297,6 +337,17 @@ function UpcomingCard({ v, timeZone, busy, onChange, onCancel }: {
         {fmtTimeIn(v.starts_at, lang, timeZone)}
       </p>
       <p className="text-xl md:text-[1.222rem]">{t.doctor.with(v.display_name, v.specialty)}</p>
+      {v.status === "requested" ? <Notice kind="info">{t.v3.appt.waiting}</Notice> : null}
+      {v.patient_note ? (
+        <p className="text-lg">
+          <span className="font-bold">{t.v3.appt.yourNote}:</span> {v.patient_note}
+        </p>
+      ) : null}
+      {v.doctor_note ? (
+        <p className="text-lg">
+          <span className="font-bold">{t.v3.appt.doctorNote}:</span> {v.doctor_note}
+        </p>
+      ) : null}
       <div className="mt-2 flex flex-wrap gap-4">
         <button type="button" disabled={!canJoin} onClick={() => setJoined(true)} className={btn.primary}>
           <Video aria-hidden="true" className="size-6" />
@@ -320,7 +371,12 @@ function UpcomingCard({ v, timeZone, busy, onChange, onCancel }: {
 
 function BookingFlow(p: {
   timeZone: string;
-  slots: Slot[];
+  doctors: Doctor[];
+  doctor: Doctor | null;
+  onDoctor: (id: string | null) => void;
+  requestNote: string;
+  onRequestNote: (v: string) => void;
+  slots: Slot[] | null;
   slotId: string | null;
   onSlot: (id: string) => void;
   notes: Note[];
@@ -339,38 +395,67 @@ function BookingFlow(p: {
     <>
       <Card delay={1}>
         <CardTitle>{t.v3.doctor.bookTitle}</CardTitle>
-        <fieldset>
-          <legend className="text-xl font-bold">{t.doctor.slotsTitle}</legend>
-          <p className="mb-3 text-base text-ink-muted">{t.doctor.timesIn(p.timeZone.replace(/_/g, " "))}</p>
-          {p.slots.length === 0 ? (
-            <p className="text-lg text-ink-muted">{t.doctor.slotsEmpty}</p>
-          ) : (
-            <ul className="grid max-h-[28rem] gap-3 overflow-y-auto pr-1 sm:grid-cols-2">
-              {p.slots.map((s) => (
-                <li key={s.id}>
-                  <label
-                    className={`flex min-h-touch cursor-pointer items-start gap-3 rounded-2xl border-[1.5px] px-4 py-3 has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-accent ${
-                      p.slotId === s.id ? "border-accent bg-accent-soft" : "border-line bg-surface"
-                    }`}
+        {!p.doctor ? (
+          <fieldset>
+            <legend className="mb-3 text-xl font-bold">{t.v3.appt.chooseDoctor}</legend>
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {p.doctors.map((d) => (
+                <li key={d.id}>
+                  <button
+                    type="button"
+                    disabled={d.open_slots === 0}
+                    onClick={() => p.onDoctor(d.id)}
+                    className="flex min-h-touch w-full items-start gap-3.5 rounded-2xl border-[1.5px] border-line bg-surface px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:border-accent hover:bg-accent-soft disabled:opacity-60"
                   >
-                    <input
-                      type="radio"
-                      name="slot"
-                      value={s.id}
-                      checked={p.slotId === s.id}
-                      onChange={() => p.onSlot(s.id)}
-                      className="mt-1 size-6 shrink-0 accent-(--color-accent)"
-                    />
-                    <span>
-                      <span className="block text-lg font-bold">{fmtDateTime(s.starts_at, lang, p.timeZone)}</span>
-                      <span className="block text-base text-ink-muted">{t.doctor.with(s.display_name, s.specialty)}</span>
+                    <span aria-hidden="true" className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                      <Stethoscope className="size-6" />
                     </span>
-                  </label>
+                    <span className="min-w-0">
+                      <span className="block text-lg font-bold">{d.display_name}</span>
+                      <span className="block text-base text-ink-muted">{d.specialty}</span>
+                      <span className="mt-1 block text-base font-bold text-leaf">
+                        {d.next_open ? t.v3.appt.nextFree(fmtDateTime(d.next_open, lang, p.timeZone)) : t.v3.appt.noFree}
+                      </span>
+                      {d.open_slots ? <span className="block text-sm text-ink-muted">{t.v3.appt.freeCount(d.open_slots)}</span> : null}
+                    </span>
+                  </button>
                 </li>
               ))}
             </ul>
-          )}
-        </fieldset>
+          </fieldset>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-accent-soft px-4 py-3">
+              <span>
+                <span className="block text-lg font-bold">{p.doctor.display_name}</span>
+                <span className="block text-base text-ink-muted">{p.doctor.specialty}</span>
+              </span>
+              <button type="button" onClick={() => p.onDoctor(null)} className={btn.quiet}>
+                <ChevronLeft aria-hidden="true" className="size-5" />
+                {t.v3.appt.changeDoctor}
+              </button>
+            </div>
+            <TimePicker
+              title={t.v3.appt.pickTime(p.doctor.display_name)}
+              timeZone={p.timeZone}
+              slots={p.slots}
+              slotId={p.slotId}
+              onSlot={p.onSlot}
+            />
+            <label htmlFor="visit-note" className="text-xl font-bold">{t.v3.appt.addNote}</label>
+            <textarea
+              id="visit-note"
+              rows={3}
+              maxLength={500}
+              value={p.requestNote}
+              onChange={(e) => p.onRequestNote(e.target.value)}
+              placeholder={t.v3.appt.notePlaceholder}
+              aria-describedby="visit-note-hint"
+              className={`${field.input} py-4`}
+            />
+            <p id="visit-note-hint" className="-mt-2 text-base text-ink-muted">{t.v3.appt.noteHint}</p>
+          </>
+        )}
       </Card>
 
       <Card delay={2}>
@@ -429,11 +514,75 @@ function BookingFlow(p: {
           <CardTitle id="preview-title">{t.doctor.previewTitle}</CardTitle>
           <PacketView records={p.preview.preview} />
           <button type="button" onClick={p.onBook} disabled={p.busy === "book" || !p.slotId} className={`${btn.primary} self-start`}>
-            {p.busy === "book" ? <Spinner label={t.common.saving} /> : (<><CalendarClock aria-hidden="true" className="size-6" />{t.doctor.book}</>)}
+            {p.busy === "book" ? <Spinner label={t.common.saving} /> : (<><CalendarClock aria-hidden="true" className="size-6" />{t.v3.appt.request}</>)}
           </button>
-          {!p.slotId ? <p className="text-base text-ink-muted">{t.doctor.pickSlot}</p> : null}
+          {!p.slotId ? <p className="text-base text-ink-muted">{p.doctor ? t.doctor.pickSlot : t.v3.appt.pickDoctorFirst}</p> : null}
         </Card>
       ) : null}
     </>
+  );
+}
+
+/** The doctor's free times: a row of days, then that day's times. */
+function TimePicker({ title, timeZone, slots, slotId, onSlot }: {
+  title: string;
+  timeZone: string;
+  slots: Slot[] | null;
+  slotId: string | null;
+  onSlot: (id: string) => void;
+}) {
+  const t = useT();
+  const lang = useLanguage();
+  const byDay = new Map<string, Slot[]>();
+  for (const s of slots ?? []) {
+    const d = dateIn(s.starts_at, timeZone);
+    byDay.set(d, [...(byDay.get(d) ?? []), s]);
+  }
+  const days = [...byDay.keys()];
+  const [picked, setPicked] = useState<string | null>(null);
+  const day = picked && byDay.has(picked) ? picked : days[0] ?? null;
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-1 text-xl font-bold">{title}</legend>
+      <p className="text-base text-ink-muted">{t.doctor.timesIn(timeZone.replace(/_/g, " "))}</p>
+      {slots === null ? (
+        <p className="text-lg text-ink-muted">{t.v3.appt.loadingTimes}</p>
+      ) : days.length === 0 ? (
+        <p className="text-lg text-ink-muted">{t.v3.appt.noFree}</p>
+      ) : (
+        <>
+          <div role="group" aria-label={title} className="flex gap-2 overflow-x-auto pb-1">
+            {days.map((d) => (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={d === day}
+                onClick={() => setPicked(d)}
+                className={`min-h-12 shrink-0 rounded-2xl border-[1.5px] px-4 text-base font-bold ${
+                  d === day ? "border-accent bg-accent text-white" : "border-line bg-surface text-ink"
+                }`}
+              >
+                {fmtDate(d, lang, "dayShort")}
+              </button>
+            ))}
+          </div>
+          <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+            {(day ? byDay.get(day) ?? [] : []).map((s) => (
+              <li key={s.id}>
+                <label
+                  className={`flex min-h-touch cursor-pointer items-center justify-center gap-2 rounded-2xl border-[1.5px] px-3 py-2 text-center text-lg font-bold has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-accent ${
+                    slotId === s.id ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface"
+                  }`}
+                >
+                  <input type="radio" name="slot" value={s.id} checked={slotId === s.id} onChange={() => onSlot(s.id)} className="sr-only" />
+                  {slotId === s.id ? <Check aria-hidden="true" className="size-5" strokeWidth={3} /> : null}
+                  {fmtTimeIn(s.starts_at, lang, timeZone)} – {fmtTimeIn(s.ends_at, lang, timeZone)}
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </fieldset>
   );
 }

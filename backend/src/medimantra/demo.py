@@ -11,15 +11,25 @@ using the same columns the API writes, are:
 
 - past dose history (doses can only be confirmed around their due time),
 - the patient's birth year and the clinician-set vital targets (no API),
-- holding one booking at "requested" so the clinician list shows that state.
+- (nothing else: appointment requests are made and approved through the API,
+  the doctor approving as themselves).
 
 Accounts (phone numbers work with the emulator's code sign-in):
   kamala.demo@example.com       +91 98765 43210  patient, English, the design's main persona
   sunita.demo@example.com       +91 98765 43211  patient, Hindi
   ravi.demo@example.com         +91 98765 43212  family: Kamala's son (medicines, notes, vitals)
   priya.demo@example.com        +91 98765 43213  family: Kamala's daughter (medicines only)
-  meera.rao@clinic.example.com  +91 98765 43220  clinician (seeded by migrate)
+  ramesh.demo@example.com       +91 98765 43214  patient, Hindi, diabetes (request waiting for Dr. Qureshi)
+  fatima.demo@example.com       +91 98765 43215  patient, English, knee arthritis (request waiting for Dr. Menon)
+  venkat.demo@example.com       +91 98765 43216  patient, Telugu, elder care (approved with Dr. Kapoor)
+  meera.rao@clinic.example.com       +91 98765 43220  clinician, general physician (seeded by migrate)
+  kavita.menon@clinic.example.com    +91 98765 43221  clinician, orthopaedics
+  farhan.qureshi@clinic.example.com  +91 98765 43222  clinician, diabetes & endocrinology
+  neha.kapoor@clinic.example.com     +91 98765 43223  clinician, geriatric medicine
   suresh.demo@example.com, lakshmi.demo@example.com   patients with visits on Dr. Rao's list
+
+Each doctor's calendar has requests waiting with the patient's note (approve
+or decline them) and visits already approved.
 """
 
 from __future__ import annotations
@@ -42,7 +52,16 @@ RAVI = "ravi.demo@example.com"
 PRIYA = "priya.demo@example.com"
 SURESH = "suresh.demo@example.com"
 LAKSHMI = "lakshmi.demo@example.com"
-PATIENTS = [KAMALA, SUNITA, SURESH, LAKSHMI]
+RAMESH = "ramesh.demo@example.com"
+FATIMA = "fatima.demo@example.com"
+VENKAT = "venkat.demo@example.com"
+PATIENTS = [KAMALA, SUNITA, SURESH, LAKSHMI, RAMESH, FATIMA, VENKAT]
+DOCTORS = {
+    "meera": ("meera.rao@clinic.example.com", "Dr. Meera Rao"),
+    "kavita": ("kavita.menon@clinic.example.com", "Dr. Kavita Menon"),
+    "farhan": ("farhan.qureshi@clinic.example.com", "Dr. Farhan Qureshi"),
+    "neha": ("neha.kapoor@clinic.example.com", "Dr. Neha Kapoor"),
+}
 FAMILY = [RAVI, PRIYA]
 
 KAMALA_MEDS = [
@@ -63,6 +82,21 @@ SURESH_MEDS = [
     {"medicine_name": "Telmisartan 40 mg", "dose_text": "1 tablet", "times": ["08:00"], "instructions": "After breakfast"},
     {"medicine_name": "Glimepiride 1 mg", "dose_text": "1 tablet", "times": ["07:30"], "instructions": "Before breakfast"},
     {"medicine_name": "Rosuvastatin 10 mg", "dose_text": "1 tablet", "times": ["21:00"], "instructions": "At bedtime"},
+]
+RAMESH_MEDS = [
+    {"medicine_name": "Glycomet GP 1", "dose_text": "1 गोली", "times": ["08:30", "20:30"], "instructions": "खाने के साथ"},
+    {"medicine_name": "Telma 40", "dose_text": "1 गोली", "times": ["09:00"], "instructions": "नाश्ते के बाद"},
+    {"medicine_name": "Ecosprin 75", "dose_text": "1 गोली", "times": ["14:00"], "instructions": "दोपहर खाने के बाद"},
+]
+FATIMA_MEDS = [
+    {"medicine_name": "Calcium + Vitamin D3", "dose_text": "1 tablet", "times": ["14:00"], "instructions": "After lunch"},
+    {"medicine_name": "Glucosamine 500 mg", "dose_text": "1 tablet", "times": ["09:00"], "instructions": "After breakfast"},
+    {"medicine_name": "Paracetamol 650 mg", "dose_text": "1 tablet", "times": ["21:00"], "instructions": "Only if knee pain"},
+]
+VENKAT_MEDS = [
+    {"medicine_name": "Donepezil 5 mg", "dose_text": "1 మాత్ర", "times": ["21:00"], "instructions": "రాత్రి పడుకునే ముందు"},
+    {"medicine_name": "Amlodipine 5 mg", "dose_text": "1 మాత్ర", "times": ["08:00"], "instructions": "టిఫిన్ తర్వాత"},
+    {"medicine_name": "Tamsulosin 0.4 mg", "dose_text": "1 మాత్ర", "times": ["20:00"], "instructions": "భోజనం తర్వాత"},
 ]
 LAKSHMI_MEDS = [
     {"medicine_name": "Levothyroxine 50 mcg", "dose_text": "1 tablet", "times": ["06:30"], "instructions": "Empty stomach"},
@@ -140,11 +174,11 @@ class Client:
         inv = self.post("/v2/family/invites", json={"email": email, "relationship": relationship, "scopes": scopes})
         family.post("/v2/family/invites/accept", json={"token": inv["accept_url"].rsplit("/", 1)[1]})
 
-    def book(self, slot_id: str, note_ids: list[str]) -> str:
+    def book(self, slot_id: str, note_ids: list[str], note: str | None = None) -> str:
         sel = {"note_ids": note_ids, "include_schedule": True, "include_doses": True, "include_vitals": True}
         pv = self.post("/v2/visits/preview", json=sel)
         r = self.post("/v2/visits", key=True, codes=(200, 201, 202),
-                      json={**sel, "slot_id": slot_id, "preview_hash": pv["preview_hash"]})
+                      json={**sel, "slot_id": slot_id, "preview_hash": pv["preview_hash"], "note": note})
         return r["appointment"]["id"]
 
 
@@ -228,27 +262,52 @@ def set_profile_facts(email: str, birth_year: int, targets: list[tuple] = ()) ->
         conn.commit()
 
 
-def meera_slot(days_ahead: int, hh: int, mm: int) -> str | None:
+def doctor_slot(doctor_email: str, days_ahead: int, hh: int, mm: int) -> str | None:
     tz = ZoneInfo(TZ)
     start = datetime.combine(datetime.now(tz).date() + timedelta(days=days_ahead), time(hh, mm), tz)
     with owner() as conn, conn.cursor() as cur:
         cur.execute(
             "select s.id from visit_slots s join providers p on p.id = s.provider_id"
-            " join accounts a on a.id = p.account_id where a.email = 'meera.rao@clinic.example.com' and s.starts_at = %s"
+            " join accounts a on a.id = p.account_id where a.email = %s and s.starts_at = %s"
             " and not exists (select 1 from appointments x where x.slot_id = s.id and x.status in ('requested', 'confirmed'))",
-            (start,),
+            (doctor_email, start),
         )
         r = cur.fetchone()
     return str(r["id"]) if r else None
 
 
-def hold_booking(appointment_id: str) -> None:
-    """Leave this request with the provider so the clinician list shows a
-    'Requested' visit (the simulated provider would confirm it at once)."""
-    with owner() as conn:
-        conn.execute("update outbox set status = 'held', last_error = 'demo: awaiting provider'"
-                     " where effect_key = %s and status = 'pending'", (f"book:{appointment_id}",))
-        conn.commit()
+def meera_slot(days_ahead: int, hh: int, mm: int) -> str | None:
+    return doctor_slot(DOCTORS["meera"][0], days_ahead, hh, mm)
+
+
+def has_live_visit(patient_email: str, doctor_email: str) -> bool:
+    with owner() as conn, conn.cursor() as cur:
+        cur.execute(
+            "select 1 from appointments x join patient_profiles p on p.id = x.patient_id"
+            " join accounts pa on pa.id = p.account_id join providers pr on pr.id = x.provider_id"
+            " join accounts da on da.id = pr.account_id join visit_slots s on s.id = x.slot_id"
+            " where pa.email = %s and da.email = %s and x.status in ('requested', 'confirmed') and s.starts_at > now()",
+            (patient_email, doctor_email),
+        )
+        return cur.fetchone() is not None
+
+
+def request_visit(app, patient: Client | None, patient_email: str, patient_name: str, doctor: str,
+                  when: tuple[int, int, int], note: str | None, approve: bool = False, note_ids=()) -> None:
+    """The patient requests a time with a doctor (optionally with a note);
+    with approve, the doctor signs in and approves it. Skipped if the patient
+    already has an upcoming visit with that doctor, so reruns add nothing."""
+    email, name = DOCTORS[doctor]
+    if has_live_visit(patient_email, email):
+        return
+    slot = doctor_slot(email, *when)
+    if not slot:
+        return
+    patient = patient or Client(app, patient_email, patient_name)
+    appt = patient.book(slot, list(note_ids), note)
+    if approve:
+        Client(app, email, name).post(f"/v2/clinician/visits/{appt}/decision", json={"approve": True})
+    print(f"{patient_name} -> {name}: {'approved' if approve else 'waiting for the doctor'}")
 
 
 def reset() -> None:
@@ -334,15 +393,15 @@ def seed_kamala(app) -> Client | None:
     priya = Client(app, PRIYA, "Priya Kumar")
     kamala.invite(priya, PRIYA, "Daughter", ["doses", "schedule"])
 
-    slot = meera_slot(5, 11, 0)
-    if slot:
-        kamala.book(slot, [knee, bp_note])
+    request_visit(None, kamala, KAMALA, "Kamala Devi", "meera", (5, 11, 0),
+                  "Routine BP and sugar review. Knee hurts after walks.", approve=True, note_ids=[knee, bp_note])
     _ = dizzy  # kept private: not shared with family or the doctor
     print("kamala: ready")
     return kamala
 
 
-def seed_other_patient(app, email, name, locale, meds, birth_year, notes, readings, visit=None, hold=False):
+def seed_other_patient(app, email, name, locale, meds, birth_year, notes, readings, visit=None, approve=True,
+                       visit_note=None):
     c = Client(app, email, name)
     if not c.ensure_profile(name, locale):
         print(f"{name}: exists, skipped")
@@ -355,11 +414,7 @@ def seed_other_patient(app, email, name, locale, meds, birth_year, notes, readin
     for back, hhmm, kind, v, v2, ctx in readings:
         c.vital(back, hhmm, kind, v, v2, ctx)
     if visit:
-        slot = meera_slot(*visit)
-        if slot:
-            appt = c.book(slot, note_ids)
-            if hold:
-                hold_booking(appt)
+        request_visit(app, c, email, name, "meera", visit, visit_note, approve=approve, note_ids=note_ids)
     print(f"{name}: ready")
     return c
 
@@ -372,7 +427,6 @@ def main() -> None:
         reset()
 
     from .main import app
-    from .workers.runner import drain
 
     seed_kamala(app)
     seed_other_patient(
@@ -382,14 +436,13 @@ def main() -> None:
                (6, "Walked 30 minutes every morning this week.", False)],
         readings=[(b, "07:00", "sugar", v, None, "fasting") for b, v in ((6, 132), (4, 128), (2, 136), (0, 130))]
                  + [(b, "08:00", "bp", s_, d_, None) for b, s_, d_ in ((5, 138, 88), (3, 136, 86), (1, 134, 86))],
-        visit=(5, 11, 30),
+        visit=(5, 11, 30), visit_note="Feet tingle at night. Sugar high after functions.",
     )
-    drain(["visit_book"])  # the simulated provider confirms Kamala's and Suresh's visits
     seed_other_patient(
         app, LAKSHMI, "Lakshmi Iyer", "en", LAKSHMI_MEDS, 1961,
         notes=[(4, "Feeling tired in the afternoons for two weeks.", False)],
         readings=[(3, "08:00", "weight", 58.2, None, None), (3, "08:00", "pulse", 68, None, None)],
-        visit=(5, 12, 15), hold=True,
+        visit=(5, 12, 15), approve=False, visit_note="Tired every afternoon for two weeks. Is it my thyroid?",
     )
     sunita = seed_other_patient(
         app, SUNITA, "Sunita Sharma", "hi", SUNITA_MEDS, 1963,
@@ -400,6 +453,47 @@ def main() -> None:
     if sunita:
         sunita.post("/v2/help/contacts", codes=(200, 201),
                     json={"name": "Anil (पति)", "phone": "+91 90000 00002", "auto_contact": True})
+
+    seed_other_patient(
+        app, RAMESH, "Ramesh Gupta", "hi", RAMESH_MEDS, 1952,
+        notes=[(1, "खाने के बाद शुगर 224 आई। पैरों में जलन रहती है।", False),
+               (3, "सुबह खाली पेट शुगर 148, बीपी 142/90", False),
+               (5, "रात को दो बार पेशाब के लिए उठना पड़ा।", False)],
+        readings=[(b, "07:00", "sugar", v, None, "fasting") for b, v in ((6, 152), (4, 146), (2, 150), (0, 144))]
+                 + [(b, "13:30", "sugar", v, None, "after_food") for b, v in ((5, 210), (1, 224))]
+                 + [(b, "08:00", "bp", s_, d_, None) for b, s_, d_ in ((5, 144, 92), (3, 142, 90), (1, 140, 88))]
+                 + [(2, "07:15", "weight", 78.4, None, None)],
+    )
+    seed_other_patient(
+        app, FATIMA, "Fatima Sheikh", "en", FATIMA_MEDS, 1966,
+        notes=[(1, "Right knee swollen again after climbing stairs. Pain 6/10 by evening.", False),
+               (4, "Knee pain eased with a hot compress. Took Paracetamol at night.", False),
+               (6, "Walked 20 minutes in the park, mild knee stiffness in the morning.", False)],
+        readings=[(b, "08:30", "bp", s_, d_, None) for b, s_, d_ in ((5, 124, 80), (2, 122, 78))]
+                 + [(3, "08:00", "weight", 71.2, None, None), (0, "08:00", "pulse", 74, None, None)],
+    )
+    seed_other_patient(
+        app, VENKAT, "Venkat Rao", "te", VENKAT_MEDS, 1946,
+        notes=[(1, "రాత్రి నిద్ర సరిగా పట్టలేదు, మందులు వేసుకున్నాను.", False),
+               (3, "ఉదయం నడిచేటప్పుడు కొంచెం తల తిరిగింది. బీపీ 150/88", False)],
+        readings=[(b, "08:00", "bp", s_, d_, None) for b, s_, d_ in ((6, 152, 90), (4, 148, 88), (3, 150, 88), (1, 146, 86))]
+                 + [(b, "08:00", "pulse", v, None, None) for b, v in ((4, 70), (1, 72))],
+    )
+
+    # Requests on the newer doctors' calendars: some waiting, some approved.
+    # (patient email, name, doctor, (days ahead, hh, mm), note for the doctor, approve)
+    for p_email, p_name, doc, when, note, ok in (
+        (FATIMA, "Fatima Sheikh", "kavita", (1, 14, 0),
+         "Right knee swells after stairs for a week. Pain 6/10 by evening.", False),
+        (KAMALA, "Kamala Devi", "kavita", (2, 10, 30), "Knee pain after evening walks. Should I change shoes?", False),
+        (RAMESH, "Ramesh Gupta", "farhan", (2, 14, 0), "खाने के बाद शुगर 224 तक जा रही है, दवा बदलनी है क्या?", False),
+        (SURESH, "Suresh Reddy", "farhan", (3, 11, 0), "Sugar after lunch 168. Feet tingle at night.", True),
+        (SUNITA, "Sunita Sharma", "farhan", (4, 15, 30), "थायरॉइड की रिपोर्ट दिखानी है।", False),
+        (VENKAT, "Venkat Rao", "neha", (1, 10, 0), "నాన్నగారికి మతిమరుపు ఎక్కువైంది. రాత్రి నిద్ర పట్టడం లేదు.", True),
+        (LAKSHMI, "Lakshmi Iyer", "neha", (3, 14, 30), None, False),
+        (VENKAT, "Venkat Rao", "kavita", (4, 11, 30), "Back pain when standing long.", False),
+    ):
+        request_visit(app, None, p_email, p_name, doc, when, note, approve=ok)
 
     for email, name in ((RAVI, "Ravi Kumar"), (PRIYA, "Priya Kumar")):
         Client(app, email, name)

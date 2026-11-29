@@ -143,7 +143,7 @@ def test_clinician_day_list_and_packet_vitals(make_user, owner, run_jobs):
     assert day[appt_id]["status"] == "requested" and not day[appt_id]["packet_ready"]
     assert day[appt_id]["patient_name"] == "Lakshmi" and day[appt_id]["records_shared"] == 2
     assert doc.get(f"/v2/visits/{appt_id}/packet").status_code == 404  # still needs confirmation
-    run_jobs(["visit_book"])
+    doc.post(f"/v2/clinician/visits/{appt_id}/decision", json={"approve": True})
     day = {v["id"]: v for v in doc.get("/v2/clinician/visits").json()["visits"]}
     assert day[appt_id]["status"] == "confirmed" and day[appt_id]["packet_ready"]
     recs = doc.get(f"/v2/visits/{appt_id}/packet").json()["records"]
