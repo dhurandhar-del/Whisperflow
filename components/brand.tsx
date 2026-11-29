@@ -44,9 +44,9 @@ export function Wordmark({ className = "" }: { className?: string }) {
 export function AmbientOrbs() {
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-      <div className="mm-orb absolute -top-40 -right-32 size-[560px] rounded-full bg-[#F9D3E1] opacity-80 blur-[90px] dark:opacity-20" />
+      <div className="mm-orb absolute -top-40 -right-32 size-[560px] rounded-full bg-[#F9D3E1] opacity-80 blur-[90px]" />
       <div
-        className="mm-orb absolute -bottom-52 -left-40 size-[520px] rounded-full bg-[#D3F1E0] opacity-75 blur-[90px] dark:opacity-15"
+        className="mm-orb absolute -bottom-52 -left-40 size-[520px] rounded-full bg-[#D3F1E0] opacity-75 blur-[90px]"
         style={{ animationDelay: "-6s" }}
       />
     </div>

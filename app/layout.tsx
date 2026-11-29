@@ -36,6 +36,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html
       lang={display.lang}
+      data-theme="light"
       className={`${atkinson.variable} ${sora.variable}`}
       data-text-size={display.textSize}
       data-reduced-motion={display.reducedMotion ? "true" : undefined}

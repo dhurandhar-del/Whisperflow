@@ -94,41 +94,7 @@
   font-size: 23px;
 }
 
-/* Night variant: plum glass on a deep aubergine page, same contrast pairs. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --color-page: #17111a;
-    --color-surface: #221a26;
-    --color-surface-muted: #2b2130;
-    --color-glass: rgb(40 30 45 / 0.78);
-    --color-glass-line: rgb(122 74 98 / 0.55);
-    --color-field: #2b2130;
-    --color-ink: #f7eef3;
-    --color-ink-muted: #cdb9c4;
-    --color-line: #3e2f44;
-    --color-line-strong: #5a4262;
-    --color-accent: #f29bbb;
-    --color-accent-ink: #2a0f1c;
-    --color-accent-soft: #3d2030;
-    --color-leaf: #59c98b;
-    --color-leaf-from: #2e9a60;
-    --color-leaf-to: #1f6e43;
-    --color-chip: #33283a;
-    --color-chip-ink: #e3d3dc;
-    --color-danger: #ffa596;
-    --color-danger-soft: #3d1c18;
-    --color-danger-line: #7a3a30;
-    --color-warning: #ffc27a;
-    --color-warning-soft: #3a2810;
-    --color-success: #8be0b0;
-    --color-success-soft: #173325;
-    --color-chart-upcoming: #5a3346;
-    --color-chart-sys: #f29bbb;
-    --color-chart-dia: #59c98b;
-    --color-chart-band: rgb(89 201 139 / 0.14);
-  }
-}
+/* Always the design's light theme, whatever the OS colour scheme. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --color-page: #17111a;
