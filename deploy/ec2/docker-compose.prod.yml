@@ -40,7 +40,7 @@ services:
   migrate:
     build: ../../backend
     image: medimantra/api:latest
-    command: ["python", "-m", "medimantra.migrate"]
+    command: ["python", "-m", "medimantra.migrate", "--yes"]
     env_file: .env
     environment: &dburls
       MM_OWNER_DATABASE_URL: postgresql://mm_owner:${OWNER_DB_PASSWORD}@db:5432/medimantra
