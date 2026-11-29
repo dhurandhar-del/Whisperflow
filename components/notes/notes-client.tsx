@@ -7,6 +7,7 @@ import { api, ApiError, isUncertain } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { fmtDate } from "@/lib/format";
 import type { Note } from "@/lib/types";
+import { VoiceTrigger } from "@/components/voice/voice-sheet";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
 import { Card, Chip, LiveRegion, Notice, Spinner, Toggle, btn, field } from "@/components/ui";
@@ -102,10 +103,10 @@ export function NotesClient({ initialNotes, today }: { initialNotes: Note[]; tod
       <LiveRegion message={msg?.kind === "success" ? msg.text : null} />
 
       <div className="flex flex-wrap items-center gap-4">
-        <Link href="/voice" className={btn.primary}>
+        <VoiceTrigger className={btn.primary}>
           <Mic aria-hidden="true" className="size-6" />
           {t.v3.notes.sayNote}
-        </Link>
+        </VoiceTrigger>
         <button type="button" aria-expanded={composing} onClick={() => setComposing((v) => !v)} className={btn.secondary}>
           {composing ? <X aria-hidden="true" className="size-6" /> : <Keyboard aria-hidden="true" className="size-6" />}
           {composing ? t.common.close : t.v3.notes.typeNote}

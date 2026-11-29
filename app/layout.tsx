@@ -5,6 +5,7 @@ import { AppNav } from "@/components/app-nav";
 import { TopBar } from "@/components/top-bar";
 import { AmbientOrbs } from "@/components/brand";
 import { LanguageProvider } from "@/components/i18n-provider";
+import { VoiceProvider } from "@/components/voice/voice-sheet";
 import { getDisplay, getMe } from "@/lib/api-server";
 import { getDictionary } from "@/lib/i18n";
 
@@ -51,11 +52,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             {t.nav.skip}
           </a>
           <AmbientOrbs />
-          {me ? <TopBar role={role} name={name} t={t} /> : null}
-          <main id="main" className="relative z-[1] mx-auto w-full max-w-[1200px] px-4 pt-6 pb-nav md:px-10 md:pt-9">
-            {children}
-          </main>
-          {me ? <AppNav role={role} /> : null}
+          <VoiceProvider enabled={role === "patient"}>
+            {me ? <TopBar role={role} name={name} t={t} /> : null}
+            <main id="main" className="relative z-[1] mx-auto w-full max-w-[1200px] px-4 pt-6 pb-nav md:px-10 md:pt-9">
+              {children}
+            </main>
+            {me ? <AppNav role={role} /> : null}
+          </VoiceProvider>
         </LanguageProvider>
       </body>
     </html>

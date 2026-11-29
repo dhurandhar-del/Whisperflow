@@ -47,7 +47,14 @@ let seq = 0;
  * proposal: the patient confirms the exact medicine and time (or note and
  * date), and success is shown only from the committed result.
  */
-export function VoiceClient() {
+export function VoiceClient({ autoListen = false, compact = false, onCommitted }: {
+  /** Start the microphone as soon as this mounts (the pop-up opened from "Tap to speak"). */
+  autoListen?: boolean;
+  /** Smaller microphone, for the pop-up. */
+  compact?: boolean;
+  /** Called after a confirmed save or undo, so the screen underneath can refresh. */
+  onCommitted?: () => void;
+} = {}) {
   const t = useT();
   const lang = useLanguage();
   const hasMic = useSyncExternalStore(noop, micSupported, () => true);
@@ -65,6 +72,7 @@ export function VoiceClient() {
   const confirmKeys = useRef(new Map<string, string>());
   const urls = useRef<string[]>([]);
   const discard = useRef(false);
+  const listRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
     if (phase !== "listening") return;
@@ -140,6 +148,7 @@ export function VoiceClient() {
     try {
       const result = await api<ConfirmResult>(`/v2/voice/proposals/${proposal.id}/confirm`, { method: "POST", key });
       patch(entry.id, { proposalState: "committed", committed: result, undo: "idle" });
+      onCommitted?.();
       setAnnounce(result.display_text);
       void speak(entry.id, result.speech_url);
     } catch (e) {
@@ -172,6 +181,7 @@ export function VoiceClient() {
         key: `dose-${occurrence_id}-undo-${expected_revision}`,
       });
       patch(entry.id, { undo: "done" });
+      onCommitted?.();
       setAnnounce(t.voice.undoDone);
     } catch (e) {
       const msg = isUncertain(e) ? t.errors.unknownOutcome : errorText(t, e instanceof ApiError ? e.code : null);
@@ -242,6 +252,21 @@ export function VoiceClient() {
     setPhase("idle");
   }
 
+  // In the pop-up, bring the newest reply into view as it arrives.
+  const newest = entries.length ? `${entries[entries.length - 1].id}-${entries[entries.length - 1].turn ? 1 : 0}` : "";
+  useEffect(() => {
+    if (compact && newest) listRef.current?.firstElementChild?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [compact, newest]);
+
+  // Opened from "Tap to speak": listen straight away.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!autoListen || autoStarted.current || !micSupported()) return;
+    autoStarted.current = true;
+    void startListening();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoListen]);
+
   function submitText(e: React.FormEvent) {
     e.preventDefault();
     const q = text.trim();
@@ -257,10 +282,10 @@ export function VoiceClient() {
     <div className="flex flex-col gap-6">
       <LiveRegion message={announce} />
 
-      <section className="flex flex-col items-center gap-6 py-2 text-center md:gap-7">
+      <section className={`flex flex-col items-center text-center ${compact ? "gap-4" : "gap-6 py-2 md:gap-7"}`}>
         {hasMic ? (
           <>
-            <div className="relative flex size-52 items-center justify-center md:size-64">
+            <div className={`relative flex items-center justify-center ${compact ? "size-40" : "size-52 md:size-64"}`}>
               <svg aria-hidden="true" viewBox="0 0 260 260" className={`absolute inset-0 size-full ${listening ? "spin" : ""}`} style={{ animationDuration: "6s" }}>
                 <circle cx="130" cy="130" r="124" fill="none" stroke="var(--color-line-strong)" strokeWidth="2" strokeDasharray="6 10" />
               </svg>
@@ -269,7 +294,7 @@ export function VoiceClient() {
                 onClick={listening ? stopListening : startListening}
                 disabled={processing}
                 aria-pressed={listening}
-                className={`leaf-gradient relative flex size-36 items-center justify-center gap-2 rounded-full text-leaf-ink shadow-[var(--shadow-leaf)] disabled:opacity-70 md:size-[170px] ${listening ? "mm-pulse" : ""}`}
+                className={`leaf-gradient relative flex items-center justify-center gap-2 rounded-full text-leaf-ink shadow-[var(--shadow-leaf)] disabled:opacity-70 ${compact ? "size-28" : "size-36 md:size-[170px]"} ${listening ? "mm-pulse" : ""}`}
               >
                 {listening ? (
                   [28, 56, 80, 56, 28].map((h, i) => (
@@ -284,7 +309,7 @@ export function VoiceClient() {
               </button>
             </div>
             <div aria-hidden="true">
-              <p className="font-display text-3xl font-semibold md:text-4xl">
+              <p className={`font-display font-semibold ${compact ? "text-2xl md:text-3xl" : "text-3xl md:text-4xl"}`}>
                 {listening ? t.v3.voice.listening : processing ? t.voice.processing : t.v3.voice.tap}
               </p>
               <p className="mt-2 text-xl text-ink-muted md:text-[1.222rem]">
@@ -342,7 +367,7 @@ export function VoiceClient() {
         </div>
       ) : null}
 
-      <ol className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <ol ref={listRef} className="mx-auto flex w-full max-w-3xl scroll-mt-4 flex-col gap-6">
         {[...entries].reverse().map((entry) => (
           <li key={entry.id} className="flex flex-col gap-3">
             {entry.asked || entry.turn?.transcript ? (

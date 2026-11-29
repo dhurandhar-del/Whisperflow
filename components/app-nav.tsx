@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { CalendarCheck, ClipboardList, HeartPulse, Home, Mic, NotebookPen, Settings, Users } from "lucide-react";
 import { useT } from "@/components/i18n-provider";
+import { VoiceTrigger } from "@/components/voice/voice-sheet";
 import type { Role } from "@/lib/types";
 
 type Tab = { href: string; label: string; Icon: typeof Home; mic?: boolean };
@@ -53,16 +54,14 @@ export function AppNav({ role }: { role: Role }) {
           if (mic) {
             return (
               <li key={href} className="shrink-0">
-                <Link
-                  href={href}
-                  aria-current={active ? "page" : undefined}
+                <VoiceTrigger
                   className="mm-pulse leaf-gradient mx-0.5 flex min-h-14 items-center gap-3 rounded-full p-1 text-lg font-bold text-leaf-ink no-underline shadow-[var(--shadow-leaf)] md:mx-2 md:min-h-[4.5rem] md:pr-7 md:text-xl"
                 >
                   <span className="flex size-12 items-center justify-center rounded-full bg-white/20 md:size-14">
                     <Mic aria-hidden="true" className="size-7" strokeWidth={2.25} />
                   </span>
                   <span className="sr-only md:not-sr-only">{label}</span>
-                </Link>
+                </VoiceTrigger>
               </li>
             );
           }

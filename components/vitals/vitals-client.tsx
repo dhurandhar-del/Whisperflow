@@ -8,6 +8,7 @@ import { api, ApiError, isUncertain, newKey } from "@/lib/api";
 import { errorText, type Dictionary } from "@/lib/i18n";
 import { fmtDate, fmtTimeIn } from "@/lib/format";
 import type { SugarContext, Vital, VitalKind } from "@/lib/types";
+import { VoiceTrigger } from "@/components/voice/voice-sheet";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { Card, CardTitle, Chip, LiveRegion, Notice, Segmented, Spinner, btn, field } from "@/components/ui";
 
@@ -74,10 +75,10 @@ export function VitalsActions({ today, timeZone }: { today: string; timeZone: st
     <div className="flex flex-col gap-5">
       <LiveRegion message={msg?.kind === "success" ? msg.text : null} />
       <div className="flex flex-wrap gap-4">
-        <Link href="/voice" className={btn.primary}>
+        <VoiceTrigger className={btn.primary}>
           <Mic aria-hidden="true" className="size-6" />
           {v.say}
-        </Link>
+        </VoiceTrigger>
         <button
           type="button"
           aria-expanded={open}

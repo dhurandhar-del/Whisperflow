@@ -8,6 +8,7 @@ import type { HealthSummary, HelpContact, Language, Me, Sharing, Today, Visit } 
 import { Card, CardTitle, Chip, btn } from "@/components/ui";
 import { TakeNext } from "@/components/home/take-next";
 import { FamilyHome } from "@/components/family/people-list";
+import { VoiceTrigger } from "@/components/voice/voice-sheet";
 
 export default async function Home() {
   const me = await requireRole("patient", "family", "clinician", "new");
@@ -69,13 +70,12 @@ async function PatientHome({ me }: { me: Me }) {
 
       <Card delay={3} className="!bg-surface-muted/90">
         <div className="flex flex-wrap items-center gap-6">
-          <Link
-            href="/voice"
-            aria-label={t.v3.nav.tapToSpeak}
+          <VoiceTrigger
+            label={t.v3.nav.tapToSpeak}
             className="mm-pulse leaf-gradient flex size-22 shrink-0 items-center justify-center rounded-full text-leaf-ink"
           >
             <Mic aria-hidden="true" className="size-10" strokeWidth={2.25} />
-          </Link>
+          </VoiceTrigger>
           <div className="min-w-0 flex-1 basis-72">
             <CardTitle>{t.v3.home.askTitle}</CardTitle>
             <p className="text-lg text-ink-muted">{t.v3.home.askBody}</p>
