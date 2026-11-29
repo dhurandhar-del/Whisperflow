@@ -87,10 +87,13 @@ def web_enabled() -> bool:
 
 @lru_cache
 def client():
+    from twilio.http.http_client import TwilioHttpClient
     from twilio.rest import Client
 
     s = settings()
-    return Client(s.twilio_account_sid, s.twilio_auth_token, timeout=s.provider_deadline_seconds)
+    # The timeout belongs to the HTTP client; Client() itself has no timeout argument.
+    return Client(s.twilio_account_sid, s.twilio_auth_token,
+                  http_client=TwilioHttpClient(timeout=s.provider_deadline_seconds))
 
 
 def identity_for(account_id) -> str:

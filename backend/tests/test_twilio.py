@@ -146,3 +146,18 @@ def test_alert_call_no_answer_is_failed(make_user, twilio, run_jobs, owner):
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
     run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "failed"
+
+
+def test_real_twilio_client_builds():
+    """The fixture replaces client(); build the real one too, so a wrong
+    constructor argument fails here rather than on the first live call."""
+    s = settings()
+    saved = (s.twilio_account_sid, s.twilio_auth_token)
+    s.twilio_account_sid, s.twilio_auth_token = "AC" + "0" * 32, "x" * 32
+    twilio_calls.client.cache_clear()
+    try:
+        c = twilio_calls.client()
+        assert c.account_sid == "AC" + "0" * 32 and c.http_client.timeout == s.provider_deadline_seconds
+    finally:
+        twilio_calls.client.cache_clear()
+        s.twilio_account_sid, s.twilio_auth_token = saved
