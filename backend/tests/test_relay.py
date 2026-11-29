@@ -122,3 +122,22 @@ def test_twilio_unanswered_call(make_user, run_jobs, twilio, app):  # noqa: F811
     TestClient(app, base_url="http://testserver").post(
         f"/v2/webhooks/twilio/relay/{rid}/status", data=params, headers={"X-Twilio-Signature": sig})
     assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["state"] == "no_answer"
+
+
+def test_removing_a_used_contact_hides_it_and_keeps_history(make_user, run_jobs):
+    """Remove on a contact with past calls hid nothing before: duplicates piled up."""
+    u = make_user(name="Kamala")
+    old = add_contact(u)
+    rid = confirm(u, turn(u, "Call Ravi, I fell down")["proposal"]["id"])["relay"]["id"]
+    u.post("/v2/help/contacts", json={"name": "Ravi (son)", "phone": "+91 98765 00210", "auto_contact": True})
+    u.post("/v2/help/attempts", headers=u.key())  # an urgent-help attempt also refers to a contact
+    assert u.delete(f"/v2/help/contacts/{old['id']}").status_code == 200
+    names = [(c["name"], c["phone"]) for c in u.get("/v2/help/contacts").json()["contacts"]]
+    assert names == [("Ravi (son)", "+91 98765 00210")]  # the removed one is gone from the list
+    # History still names who was called.
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["contact"]["name"] == "Ravi (son)"
+    # A second Remove of the same contact is a clean not-found, not a crash.
+    assert u.delete(f"/v2/help/contacts/{old['id']}").status_code == 404
+    # The new contact is the one "Call Ravi" now uses.
+    t = turn(u, "Call Ravi, my sugar is high")
+    assert t["proposal"]["summary"]["contact_id"] != old["id"]

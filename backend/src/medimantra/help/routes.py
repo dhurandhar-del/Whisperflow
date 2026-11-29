@@ -42,7 +42,7 @@ def _contact_view(c: dict) -> dict:
 def list_contacts(actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
-        cur.execute("select * from help_contacts where patient_id = %s order by created_at", (p["id"],))
+        cur.execute("select * from help_contacts where patient_id = %s and removed_at is null order by created_at", (p["id"],))
         return {"contacts": [_contact_view(c) for c in cur.fetchall()], "simulated": calls_simulated(),
                 "web_calling": calls.web_enabled()}
 
@@ -51,7 +51,7 @@ def list_contacts(actor: Actor = Depends(current_actor)):
 def add_contact(body: ContactIn, actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
-        cur.execute("select count(*) as n from help_contacts where patient_id = %s", (p["id"],))
+        cur.execute("select count(*) as n from help_contacts where patient_id = %s and removed_at is null", (p["id"],))
         if cur.fetchone()["n"] >= 5:
             raise APIError(422, "too_many_contacts")
         if body.auto_contact:
@@ -71,10 +71,13 @@ def add_contact(body: ContactIn, actor: Actor = Depends(current_actor)):
 def delete_contact(contact_id: UUID, actor: Actor = Depends(current_actor)):
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
-        cur.execute("select 1 from help_attempts where contact_id = %s limit 1", (contact_id,))
-        if cur.fetchone():
-            cur.execute("update help_contacts set auto_contact = false where id = %s and patient_id = %s returning id",
-                        (contact_id, p["id"]))
+        # Contacts that past calls refer to are hidden, not deleted, so the call
+        # history keeps its names; they can no longer be called.
+        cur.execute("select exists (select 1 from help_attempts where contact_id = %s)"
+                    " or exists (select 1 from help_relays where contact_id = %s) as used", (contact_id, contact_id))
+        if cur.fetchone()["used"]:
+            cur.execute("update help_contacts set auto_contact = false, removed_at = now()"
+                        " where id = %s and patient_id = %s and removed_at is null returning id", (contact_id, p["id"]))
         else:
             cur.execute("delete from help_contacts where id = %s and patient_id = %s returning id", (contact_id, p["id"]))
         if not cur.fetchone():
@@ -97,7 +100,8 @@ def start_attempt(actor: Actor = Depends(current_actor), idempotency_key: str | 
         if key.existing:
             return key.existing
         cur.execute(
-            "select * from help_contacts where patient_id = %s and auto_contact and verified limit 1", (p["id"],)
+            "select * from help_contacts where patient_id = %s and auto_contact and verified and removed_at is null limit 1",
+            (p["id"],)
         )
         c = cur.fetchone()
         if not c:
@@ -177,7 +181,8 @@ def start_web_call(body: WebCallIn, actor: Actor = Depends(current_actor), idemp
         raise APIError(503, "web_call_unavailable", detail={"native_call": True})
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
-        cur.execute("select * from help_contacts where id = %s and patient_id = %s", (body.contact_id, p["id"]))
+        cur.execute("select * from help_contacts where id = %s and patient_id = %s and removed_at is null",
+                    (body.contact_id, p["id"]))
         c = cur.fetchone()
         if not c:
             raise not_found()

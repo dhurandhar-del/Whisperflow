@@ -81,7 +81,7 @@ def _run_turn(actor: Actor, body: TextTurn, audio: bytes | None, mime: str | Non
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
         medicines = [i["medicine_name"] for i in logic.open_items(cur, p["id"])]
-        cur.execute("select id, name from help_contacts where patient_id = %s", (p["id"],))
+        cur.execute("select id, name from help_contacts where patient_id = %s and removed_at is null", (p["id"],))
         contacts = cur.fetchall()
     loc = body.locale or p["locale"]
     transcript = body.text
@@ -236,7 +236,8 @@ def confirm(proposal_id: UUID, actor: Actor = Depends(current_actor), idempotenc
                    "undo": {"occurrence_id": occ["id"], "expected_revision": occ["revision"]}}
         elif prop["action"] == "call_contact":
             pl = prop["payload"]
-            cur.execute("select id, name from help_contacts where id = %s and patient_id = %s", (pl["contact_id"], p["id"]))
+            cur.execute("select id, name from help_contacts where id = %s and patient_id = %s and removed_at is null",
+                        (pl["contact_id"], p["id"]))
             contact = cur.fetchone()
             if not contact:
                 raise APIError(409, "proposal_stale", detail={"reason": "contact_removed"})

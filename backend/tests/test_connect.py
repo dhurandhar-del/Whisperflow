@@ -58,6 +58,15 @@ def add_contact(u, phone="+91 98765 00210", auto=True):
     return r.json()["contact"]
 
 
+def make_due(owner, attempt_id):
+    """End this attempt's cancel window by the database's clock (the host and
+    the database container clocks can differ by a moment). Other tests'
+    attempts are left alone."""
+    owner.execute("update help_attempts set cancel_deadline = now() - interval '1 second' where id = %s", (attempt_id,))
+    owner.execute("update outbox set available_at = now() where kind = 'help_dispatch' and status = 'pending'"
+                  " and payload->>'attempt_id' = %s", (attempt_id,))
+
+
 def test_e164():
     assert connect.e164("+91 98765 00210") == "+919876500210"
     assert connect.e164("09876500210") == "+919876500210"
@@ -102,6 +111,7 @@ def test_alert_call_reports_only_what_connect_confirms(make_user, fake_connect, 
     u = make_user(name="Alert")
     add_contact(u)
     a = u.post("/v2/help/attempts", headers=u.key()).json()["attempt"]
+    make_due(owner, a["id"])
     run_jobs(["help_dispatch"])
     kind, kw = next(c for c in fake_connect.calls if c[0] == "outbound")
     assert kw["ClientToken"] == a["id"] and kw["DestinationPhoneNumber"] == "+919876500210"
@@ -110,11 +120,11 @@ def test_alert_call_reports_only_what_connect_confirms(make_user, fake_connect, 
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "dispatching"
     cid = "out-" + a["id"][:8]
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
-    run_jobs(["help_reconcile"], limit=1)
+    run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "dispatching"
     fake_connect.contacts[cid] = {"ConnectedToSystemTimestamp": datetime.now(UTC)}
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
-    run_jobs(["help_reconcile"], limit=1)
+    run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "connected"
 
 
@@ -122,8 +132,9 @@ def test_alert_call_that_ends_unanswered_is_failed(make_user, fake_connect, run_
     u = make_user(name="Unanswered")
     add_contact(u)
     a = u.post("/v2/help/attempts", headers=u.key()).json()["attempt"]
+    make_due(owner, a["id"])
     run_jobs(["help_dispatch"])
     fake_connect.contacts["out-" + a["id"][:8]] = {"DisconnectTimestamp": datetime.now(UTC)}
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
-    run_jobs(["help_reconcile"], limit=1)
+    run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "failed"

@@ -44,7 +44,7 @@ async def voice(request: Request):
     with actor_tx(account_id) as cur:
         cur.execute(
             "select c.id, c.name, c.phone, p.id as patient_id from help_contacts c"
-            " join patient_profiles p on p.id = c.patient_id where c.id = %s and p.account_id = %s",
+            " join patient_profiles p on p.id = c.patient_id where c.id = %s and p.account_id = %s and c.removed_at is null",
             (contact_id, account_id),
         )
         row = cur.fetchone()

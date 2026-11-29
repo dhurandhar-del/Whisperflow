@@ -67,6 +67,15 @@ def add_contact(u, phone="+91 98765 00210"):
     return r.json()["contact"]
 
 
+def make_due(owner, attempt_id):
+    """End this attempt's cancel window by the database's clock (the host and
+    the database container clocks can differ by a moment). Other tests'
+    attempts are left alone."""
+    owner.execute("update help_attempts set cancel_deadline = now() - interval '1 second' where id = %s", (attempt_id,))
+    owner.execute("update outbox set available_at = now() where kind = 'help_dispatch' and status = 'pending'"
+                  " and payload->>'attempt_id' = %s", (attempt_id,))
+
+
 def signed_post(client, params, url=VOICE_URL, auth=AUTH):
     sig = RequestValidator(auth).compute_signature(url, params)
     return client.post("/v2/webhooks/twilio/voice", data=params, headers={"X-Twilio-Signature": sig})
@@ -112,16 +121,17 @@ def test_alert_call_connected_only_when_answered(make_user, twilio, run_jobs, ow
     u = make_user(name="Alert")
     add_contact(u)
     a = u.post("/v2/help/attempts", headers=u.key()).json()["attempt"]
+    make_due(owner, a["id"])
     run_jobs(["help_dispatch"])
     sent = twilio._calls.created[-1]
     assert sent["to"] == "+919876500210" and sent["from_"] == "+15005550006" and "Alert needs help" in sent["twiml"]
     sid = next(iter(twilio._calls.status))
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
-    run_jobs(["help_reconcile"], limit=1)
+    run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "dispatching"
     twilio._calls.status[sid] = "completed"
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
-    run_jobs(["help_reconcile"], limit=1)
+    run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "connected"
 
 
@@ -129,9 +139,10 @@ def test_alert_call_no_answer_is_failed(make_user, twilio, run_jobs, owner):
     u = make_user(name="NoAnswer")
     add_contact(u)
     a = u.post("/v2/help/attempts", headers=u.key()).json()["attempt"]
+    make_due(owner, a["id"])
     run_jobs(["help_dispatch"])
     sid = list(twilio._calls.status)[-1]
     twilio._calls.status[sid] = "no-answer"
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
-    run_jobs(["help_reconcile"], limit=1)
+    run_jobs(["help_reconcile"])
     assert u.get(f"/v2/help/attempts/{a['id']}").json()["attempt"]["state"] == "failed"

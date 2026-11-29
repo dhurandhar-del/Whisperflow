@@ -198,7 +198,8 @@ def propose_vital(cur, actor_id, p: dict, text: str, loc: str) -> dict:
 
 def propose_call(cur, actor_id, p: dict, d: dict, text: str, loc: str) -> dict:
     """Who to call and what to tell them, confirmed before any call."""
-    cur.execute("select id, name from help_contacts where patient_id = %s order by created_at", (p["id"],))
+    cur.execute("select id, name from help_contacts where patient_id = %s and removed_at is null order by created_at",
+                (p["id"],))
     contacts = cur.fetchall()
     if not contacts:
         return {"intent": "call_contact", "display_text": replies.say(loc, "call_no_contacts"), "navigate": "/help"}

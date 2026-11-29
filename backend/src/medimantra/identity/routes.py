@@ -167,7 +167,7 @@ def export(actor: Actor = Depends(current_actor)):
             "vital_readings": "select id, kind, value, value2, context, measured_at, source, note_id, created_at"
                               " from vital_readings where patient_id = %s and deleted_at is null order by measured_at",
             "appointments": "select * from appointments where patient_id = %s",
-            "help_contacts": "select id, name, phone, auto_contact, verified from help_contacts where patient_id = %s",
+            "help_contacts": "select id, name, phone, auto_contact, verified, removed_at from help_contacts where patient_id = %s",
             "grants": "select id, scopes, relationship, created_at, revoked_at from grants where patient_id = %s",
         }.items():
             cur.execute(q, (p["id"],))
