@@ -1,0 +1,8 @@
+# Automatic Let's Encrypt certificate for API_DOMAIN (e.g. 3-110-20-5.sslip.io).
+{$API_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy api:8000
+}
