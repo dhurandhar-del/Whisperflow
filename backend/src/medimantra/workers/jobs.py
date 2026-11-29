@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from ..db import enqueue, worker_tx
-from ..help import relay
 from ..providers import calls, connect, simulated, twilio_calls
 from ..providers.models import model_provider
 from ..schedules import logic
@@ -269,11 +268,8 @@ def relay_call(payload: dict) -> None:
         with worker_tx() as cur:
             enqueue(cur, "relay_simulate", f"relay-sim:{rid}", {"relay_id": rid}, r["patient_id"], delay_seconds=6)
         return
-    first = who["display_name"].split(" ")[0]
-    lines = relay.spoken_message(r["locale"], who["display_name"], who["name"], r["issue"])
-    twiml = twilio_calls.relay_twiml(rid, r["locale"], lines, relay.script(r["locale"], "no_reply", patient=first))
     try:
-        out = twilio_calls.place_relay_call(rid, who["phone"], twiml)
+        out = twilio_calls.place_relay_call(rid, who["phone"])
     except Exception as e:  # noqa: BLE001
         log.warning("relay call failed: %s", type(e).__name__)
         out = connect.Outcome("unknown", "")

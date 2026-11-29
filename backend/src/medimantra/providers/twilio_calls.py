@@ -65,24 +65,29 @@ def say_twiml(locale: str, text: str) -> str:
     return str(vr)
 
 
-def _create_call(to: str, twiml: str, **optional):
-    """Place a call. Trial accounts refuse optional parameters ("trial
-    accounts have limited parameter access"), so retry with only the basics;
-    the worker then polls the call's status instead of receiving callbacks."""
+def _create_call(to: str, url: str, **optional):
+    """Place a call whose script Twilio fetches from `url` (our signed
+    webhook). Trial accounts refuse inline TwiML and optional parameters
+    ("trial accounts have limited parameter access"), so the script is
+    always served by URL, and optional parameters are dropped on that error;
+    the worker then polls the call's status instead of receiving callbacks.
+    No `method`: trial accounts refuse it too, and Twilio requests the URL
+    with POST by default, which our webhooks expect."""
     from twilio.base.exceptions import TwilioRestException
 
     s = settings()
     try:
-        return client().calls.create(to=to, from_=s.twilio_caller_id, twiml=twiml, **optional)
+        return client().calls.create(to=to, from_=s.twilio_caller_id, url=url, **optional)
     except TwilioRestException as e:
         if not optional or "trial" not in str(getattr(e, "msg", "")).lower():
             raise
-        return client().calls.create(to=to, from_=s.twilio_caller_id, twiml=twiml)
+        return client().calls.create(to=to, from_=s.twilio_caller_id, url=url)
 
 
-def place_relay_call(relay_id, phone: str, twiml: str) -> Outcome:
+def place_relay_call(relay_id, phone: str) -> Outcome:
+    """Twilio fetches the spoken message from relay_url(id, "twiml")."""
     call = _create_call(
-        e164(phone), twiml, timeout=30,
+        e164(phone), relay_url(relay_id, "twiml"), timeout=30,
         status_callback=relay_url(relay_id, "status"), status_callback_method="POST",
         status_callback_event=["answered", "completed"],
     )
@@ -155,7 +160,11 @@ def reject_twiml(message: str = "Sorry, this call could not be placed.") -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Say language="en-IN" voice="Polly.Aditi">{escape(message)}</Say><Hangup/></Response>'
 
 
-def place_alert_call(attempt_id: str, phone: str, patient_name: str) -> Outcome:
+def alert_url(attempt_id) -> str:
+    return f"{webhook_base()}/v2/webhooks/twilio/alert/{attempt_id}/twiml"
+
+
+def alert_twiml(patient_name: str) -> str:
     from twilio.twiml.voice_response import VoiceResponse
 
     vr = VoiceResponse()
@@ -163,7 +172,12 @@ def place_alert_call(attempt_id: str, phone: str, patient_name: str) -> Outcome:
     vr.say(msg, **VOICE)
     vr.pause(length=1)
     vr.say(msg, **VOICE)
-    call = _create_call(e164(phone), str(vr), timeout=30)
+    return str(vr)
+
+
+def place_alert_call(attempt_id: str, phone: str, patient_name: str) -> Outcome:
+    """Twilio fetches the alert message from alert_url(attempt_id)."""
+    call = _create_call(e164(phone), alert_url(attempt_id), timeout=30)
     return Outcome("unknown", call.sid)
 
 

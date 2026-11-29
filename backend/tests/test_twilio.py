@@ -124,7 +124,17 @@ def test_alert_call_connected_only_when_answered(make_user, twilio, run_jobs, ow
     make_due(owner, a["id"])
     run_jobs(["help_dispatch"])
     sent = twilio._calls.created[-1]
-    assert sent["to"] == "+919876500210" and sent["from_"] == "+15005550006" and "Alert needs help" in sent["twiml"]
+    assert sent["to"] == "+919876500210" and sent["from_"] == "+15005550006"
+    assert sent["url"] == twilio_calls.alert_url(a["id"])
+    # Twilio fetches the alert message from our signed webhook.
+    from fastapi.testclient import TestClient
+
+    from medimantra.main import app as api
+
+    sig = RequestValidator(AUTH).compute_signature(sent["url"], {"CallSid": "CA1"})
+    script = TestClient(api, base_url="http://testserver").post(
+        f"/v2/webhooks/twilio/alert/{a['id']}/twiml", data={"CallSid": "CA1"}, headers={"X-Twilio-Signature": sig})
+    assert script.status_code == 200 and "Alert needs help" in script.text
     sid = next(iter(twilio._calls.status))
     owner.execute("update outbox set available_at = now() where kind = 'help_reconcile'")
     run_jobs(["help_reconcile"])
@@ -178,6 +188,6 @@ def test_trial_account_retries_without_optional_parameters(twilio):  # noqa: F81
         return real_create(**kw)
 
     twilio._calls.create = create
-    out = twilio_calls.place_relay_call("abc", "+91 98765 00210", "<Response/>")
+    out = twilio_calls.place_relay_call("abc", "+91 98765 00210")
     assert out.provider_ref.startswith("CA")
-    assert attempts[-1] == ["from_", "to", "twiml"] and len(attempts) == 2
+    assert attempts[-1] == ["from_", "to", "url"] and len(attempts) == 2  # exactly what a trial account accepts

@@ -77,6 +77,42 @@ async def _signed_form(request: Request, relay_id: UUID, kind: str) -> dict | No
     return params
 
 
+@router.post("/relay/{relay_id}/twiml")
+async def relay_script(relay_id: UUID, request: Request):
+    """Twilio fetches what to say on a relay call: the patient's message,
+    then listen for the contact's spoken answer."""
+    params = await _signed_form(request, relay_id, "twiml")
+    if params is None:
+        return _xml(twilio_calls.reject_twiml(), 403)
+    with worker_tx() as cur:
+        r = _relay_row(cur, relay_id)
+        if r:
+            cur.execute("select name from help_contacts where id = %s", (r["contact_id"],))
+            contact = cur.fetchone()
+    if not r:
+        return _xml(twilio_calls.reject_twiml())
+    first = r["display_name"].split(" ")[0]
+    lines = relay.spoken_message(r["locale"], r["display_name"], contact["name"], r["issue"])
+    return _xml(twilio_calls.relay_twiml(relay_id, r["locale"], lines, relay.script(r["locale"], "no_reply", patient=first)))
+
+
+@router.post("/alert/{attempt_id}/twiml")
+async def alert_script(attempt_id: UUID, request: Request):
+    """Twilio fetches the Get help alert message."""
+    form = await request.form()
+    params = {k: str(v) for k, v in form.items()}
+    if not twilio_calls.valid_signature(twilio_calls.alert_url(attempt_id), params,
+                                        request.headers.get("x-twilio-signature", "")):
+        return _xml(twilio_calls.reject_twiml(), 403)
+    with worker_tx() as cur:
+        cur.execute("select p.display_name from help_attempts a join patient_profiles p on p.id = a.patient_id"
+                    " where a.id = %s", (attempt_id,))
+        row = cur.fetchone()
+    if not row:
+        return _xml(twilio_calls.reject_twiml())
+    return _xml(twilio_calls.alert_twiml(row["display_name"]))
+
+
 @router.post("/relay/{relay_id}/reply")
 async def relay_reply(relay_id: UUID, request: Request):
     params = await _signed_form(request, relay_id, "reply")

@@ -85,8 +85,9 @@ def test_twilio_call_speaks_message_and_records_reply(make_user, run_jobs, twili
     rid = confirm(u, t["proposal"]["id"])["relay"]["id"]
     run_jobs(["relay_call"])
     sent = twilio._calls.created[-1]
-    assert sent["to"] == "+919876500210" and "my sugar is very high" in sent["twiml"]
-    assert twilio_calls.relay_url(rid, "reply") in sent["twiml"] and sent["status_callback"] == twilio_calls.relay_url(rid, "status")
+    # The script is served by URL (trial accounts refuse inline TwiML).
+    assert sent["to"] == "+919876500210" and "twiml" not in sent and sent["url"] == twilio_calls.relay_url(rid, "twiml")
+    assert sent["status_callback"] == twilio_calls.relay_url(rid, "status")
     assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["simulated"] is False
 
     hook = TestClient(app, base_url="http://testserver")
@@ -95,6 +96,12 @@ def test_twilio_call_speaks_message_and_records_reply(make_user, run_jobs, twili
         url = twilio_calls.relay_url(rid, kind)
         sig = RequestValidator(auth).compute_signature(url, params)
         return hook.post(f"/v2/webhooks/twilio/relay/{rid}/{kind}", data=params, headers={"X-Twilio-Signature": sig})
+
+    # Twilio fetches the script: the patient's words, then listen for the answer.
+    script = signed("twiml", {"CallSid": "CA1"})
+    assert script.status_code == 200 and "my sugar is very high" in script.text
+    assert twilio_calls.relay_url(rid, "reply") in script.text and 'input="speech"' in script.text
+    assert signed("twiml", {"CallSid": "CA1"}, auth="wrong").status_code == 403
 
     # Forged requests change nothing.
     assert signed("reply", {"SpeechResult": "I can't come"}, auth="wrong").status_code == 403
