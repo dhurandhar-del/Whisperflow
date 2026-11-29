@@ -12,6 +12,7 @@ import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
 import { Card, Chip, LiveRegion, Notice, Spinner, Toggle, btn, field } from "@/components/ui";
 import { shareChips } from "@/components/notes/share-chip";
+import { FactChips } from "@/components/notes/fact-chips";
 
 export function NotesClient({ initialNotes, today }: { initialNotes: Note[]; today: string }) {
   const t = useT();
@@ -33,6 +34,11 @@ export function NotesClient({ initialNotes, today }: { initialNotes: Note[]; tod
     setMsg({ kind: "error", text: isUncertain(e) && code !== "network" ? t.errors.unknownOutcome : errorText(t, code) });
     return code;
   };
+
+  /** The details are extracted in the background; fetch again shortly. */
+  function refreshSoon() {
+    setTimeout(() => void load(activeQ).catch(() => null), 4000);
+  }
 
   async function load(query: string) {
     const res = await api<{ notes: Note[] }>(`/v2/notes${query ? `?q=${encodeURIComponent(query)}` : ""}`);
@@ -57,6 +63,7 @@ export function NotesClient({ initialNotes, today }: { initialNotes: Note[]; tod
       setMsg({ kind: "success", text: t.notes.saved });
       if (activeQ) await load(activeQ);
       else setNotes((all) => [res.note, ...all].sort((a, b) => b.observed_on.localeCompare(a.observed_on)));
+      refreshSoon();
     } catch (err) {
       if (!isUncertain(err)) createKey.reset();
       fail(err);
@@ -75,6 +82,7 @@ export function NotesClient({ initialNotes, today }: { initialNotes: Note[]; tod
       });
       setNotes((all) => all.map((x) => (x.id === n.id ? res.note : x)));
       setEditing(null);
+      refreshSoon();
       setMsg({ kind: "success", text: done });
     } catch (err) {
       if (fail(err) === "stale_revision") await load(activeQ).catch(() => null);
@@ -236,6 +244,7 @@ export function NotesClient({ initialNotes, today }: { initialNotes: Note[]; tod
                 ) : (
                   <>
                     <p className="text-xl leading-snug whitespace-pre-wrap md:text-[1.222rem]">{n.body}</p>
+                    <FactChips note={n} t={t} />
                     <div className="flex flex-wrap gap-2">
                       {shareChips(n, t).map((c) => (
                         <Chip key={c}>{c}</Chip>

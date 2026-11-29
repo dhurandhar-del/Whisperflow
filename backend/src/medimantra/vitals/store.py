@@ -65,11 +65,16 @@ def sync_note_readings(cur: Cursor, actor_id, p: dict, note: dict) -> list[dict]
     found = parse_readings(note["body"])
     if not found:
         return []
+    when = note_time(p, note)
+    return [insert_reading(cur, actor_id, p, r, "note", when, note["id"]) for r in found]
+
+
+def note_time(p: dict, note: dict) -> datetime:
+    """When a reading from a note was taken: now for today's note, else noon that day."""
     tz = ZoneInfo(p["time_zone"])
     now = datetime.now(tz)
     on = note["observed_on"] if isinstance(note["observed_on"], date) else date.fromisoformat(str(note["observed_on"]))
-    when = now if on >= now.date() else datetime(on.year, on.month, on.day, 12, 0, tzinfo=tz)
-    return [insert_reading(cur, actor_id, p, r, "note", when, note["id"]) for r in found]
+    return now if on >= now.date() else datetime(on.year, on.month, on.day, 12, 0, tzinfo=tz)
 
 
 def drop_note_readings(cur: Cursor, note_id) -> None:

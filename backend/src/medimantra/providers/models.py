@@ -148,6 +148,46 @@ class OpenAIProvider:
         ) as resp:
             yield from resp.iter_bytes(8192)
 
+    def extract_note(self, text: str, locale: str, medicines: list[str]) -> dict:
+        """Key details from a patient's health note, as tags (never a diagnosis)."""
+        from ..memory.extract import BODY_PARTS, EVENT_KINDS, MED_ACTIONS, SYMPTOM_KINDS
+
+        nullable = lambda xs: {"type": ["string", "null"], "enum": [*xs, None]}  # noqa: E731
+        schema = {
+            "type": "object", "additionalProperties": False, "required": ["symptoms", "events", "medicines", "vitals"],
+            "properties": {
+                "symptoms": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False, "required": ["kind", "body_part", "severity", "label"],
+                    "properties": {"kind": {"type": "string", "enum": SYMPTOM_KINDS}, "body_part": nullable(BODY_PARTS),
+                                   "severity": nullable(["mild", "moderate", "severe"]), "label": {"type": ["string", "null"]}}}},
+                "events": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False, "required": ["kind", "label"],
+                    "properties": {"kind": {"type": "string", "enum": EVENT_KINDS}, "label": {"type": ["string", "null"]}}}},
+                "medicines": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False, "required": ["name", "action"],
+                    "properties": {"name": {"type": "string"}, "action": {"type": "string", "enum": MED_ACTIONS}}}},
+                "vitals": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False, "required": ["kind", "value", "value2", "context"],
+                    "properties": {"kind": {"type": "string", "enum": ["bp", "sugar", "pulse", "weight"]},
+                                   "value": {"type": "number"}, "value2": {"type": ["number", "null"]},
+                                   "context": nullable(["fasting", "after_food", "random"])}}},
+            },
+        }
+        r = self.client.responses.create(
+            model=self.s.decision_model,
+            instructions=(
+                "Extract key details from an older patient's health note (English, Hindi, Telugu or mixed). "
+                "Only what the note says; never infer a diagnosis. symptoms: what they felt (body_part for pain or "
+                "swelling; label only when kind is other). events: doctor visit, hospital, fall, medical test. "
+                "medicines: names as written, preferring these known names: " + (", ".join(medicines) or "none") + ". "
+                "vitals: blood pressure (value=systolic, value2=diastolic), sugar in mg/dL with context, pulse in bpm, "
+                "weight in kg; convert numbers said in words. Empty arrays when nothing applies."),
+            input=text[:2000],
+            text={"format": {"type": "json_schema", "name": "note_facts", "schema": schema, "strict": True}},
+            store=False,
+        )
+        return json.loads(r.output_text)
+
     def classify_reply(self, text: str) -> str:
         """What a contact's spoken answer to a help call means."""
         r = self.client.responses.create(

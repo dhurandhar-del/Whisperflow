@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel, Field
 
 from ..common import RequestKey, own_profile, readable_profile, scopes_for
-from ..db import actor_tx, audit
+from ..db import actor_tx, audit, enqueue
 from ..errors import APIError, conflict, not_found
 from ..identity.service import Actor, current_actor
 from ..vitals import store as vitals_store
@@ -18,7 +18,13 @@ from .sharing import decorate
 
 router = APIRouter(prefix="/v2/notes", tags=["memory"])
 
-FIELDS = "id, observed_on, body, source, revision, shared_with_family, created_at, updated_at"
+FIELDS = "id, observed_on, body, source, revision, shared_with_family, created_at, updated_at, facts"
+
+
+def queue_extraction(cur, note: dict) -> None:
+    """Pull out symptoms, events, medicines and readings in the background."""
+    enqueue(cur, "note_extract", f"note-extract:{note['id']}:{note['revision']}",
+            {"note_id": str(note["id"]), "revision": note["revision"]}, note.get("patient_id"))
 
 
 def search_notes(cur, patient_id, q: str | None, on: date | None, frm: date | None, to: date | None, limit: int = 50):
@@ -81,6 +87,7 @@ def create_note(body: NoteIn, actor: Actor = Depends(current_actor), idempotency
         note = cur.fetchone()
         audit(cur, actor.account_id, p["id"], "note.create", "health_note", note["id"])
         vitals_store.sync_note_readings(cur, actor.account_id, p, note)
+        queue_extraction(cur, note | {"patient_id": p["id"]})
         return key.store({"note": decorate(cur, p["id"], [note], True)[0]})
 
 
@@ -112,6 +119,7 @@ def update_note(note_id: UUID, body: NotePatch, actor: Actor = Depends(current_a
         audit(cur, actor.account_id, p["id"], "note.update", "health_note", note_id)
         if body.body is not None or body.observed_on is not None:
             vitals_store.sync_note_readings(cur, actor.account_id, p, note)
+            queue_extraction(cur, note | {"patient_id": p["id"]})
         return {"note": decorate(cur, p["id"], [note], True)[0]}
 
 

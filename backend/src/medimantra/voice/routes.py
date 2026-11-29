@@ -265,12 +265,15 @@ def confirm(proposal_id: UUID, actor: Actor = Depends(current_actor), idempotenc
             pl = prop["payload"]
             cur.execute(
                 "insert into health_notes (patient_id, observed_on, body, source) values (%s,%s,%s,'voice')"
-                " returning id, observed_on, body, source, revision, shared_with_family, created_at, updated_at",
+                " returning id, observed_on, body, source, revision, shared_with_family, created_at, updated_at, facts",
                 (p["id"], pl["observed_on"], pl["body"]),
             )
             note = cur.fetchone()
             audit(cur, actor.account_id, p["id"], "note.create", "health_note", note["id"])
             vitals_store.sync_note_readings(cur, actor.account_id, p, note)
+            from ..memory.routes import queue_extraction
+
+            queue_extraction(cur, note | {"patient_id": p["id"]})
             text = replies.say(loc, "saved_note", date=replies.fmt_date(date.fromisoformat(str(note["observed_on"])), loc))
             out = {"result": "note_saved", "note": note}
         turn_id = service.store_turn(cur, actor.account_id, p["id"], loc, text)

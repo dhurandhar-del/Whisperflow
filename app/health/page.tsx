@@ -8,6 +8,7 @@ import { AdherenceRing, DayLegend, StackedDays } from "@/components/charts";
 import { VitalMini } from "@/components/health/vital-mini";
 import { Card, CardTitle, Chip, IconTile, PageHeader } from "@/components/ui";
 import { shareChip } from "@/components/notes/share-chip";
+import { factLabels } from "@/components/notes/fact-chips";
 
 export default async function HealthPage() {
   await requireRole("patient");
@@ -140,6 +141,13 @@ function NoteLine({ n, t, lang }: { n: Note; t: Dictionary; lang: Language }) {
       <div className="min-w-0 flex-1">
         <p className="text-base font-bold text-accent">{fmtDate(n.observed_on, lang, "dayShort")}</p>
         <p className="mt-1 text-xl">{n.body}</p>
+        {factLabels(n.facts, t).length > 0 && (
+          <ul aria-label={t.v3.facts.found} className="mt-2 flex flex-wrap gap-1.5">
+            {factLabels(n.facts, t).map((l) => (
+              <li key={l}><Chip tone="rose">{l}</Chip></li>
+            ))}
+          </ul>
+        )}
       </div>
       <Chip className="hidden shrink-0 sm:inline-flex">{chip}</Chip>
     </li>
