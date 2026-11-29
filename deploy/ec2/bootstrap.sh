@@ -36,7 +36,9 @@ OWNER_DB_PASSWORD=$(gen)
 API_DB_PASSWORD=$(gen)
 WORKER_DB_PASSWORD=$(gen)
 RETRIEVAL_DB_PASSWORD=$(gen)
-MM_ENV=production
+# demo keeps the identity emulator (fictional users). Use production only with a
+# managed identity provider (MM_IDP_EMULATOR=false + issuer/audience/JWKS).
+MM_ENV=${MM_ENV:-demo}
 MM_PUBLIC_ORIGIN=${PUBLIC_ORIGIN%/}
 MM_COOKIE_SECURE=true
 MM_IDP_EMULATOR=true
