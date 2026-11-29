@@ -1,0 +1,22 @@
+# AWS Amplify Hosting (Next.js SSR). Set API_ORIGIN in the Amplify app's
+# environment variables to the EC2 API, e.g. https://1-2-3-4.sslip.io.
+# Rewrites are fixed at build time, so redeploy after changing it.
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - nvm use 22 || nvm install 22
+        - npm ci
+    build:
+      commands:
+        - test -n "$API_ORIGIN" || (echo "API_ORIGIN is not set" && exit 1)
+        - npm run build
+  artifacts:
+    baseDirectory: .next
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - .next/cache/**/*
+      - node_modules/**/*
