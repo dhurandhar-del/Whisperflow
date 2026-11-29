@@ -1,0 +1,124 @@
+"""Relay calls: "Call Ravi, I'm having a diabetes issue." Confirm first, call
+the contact with the patient's words, record and classify the spoken reply."""
+
+from test_twilio import AUTH, twilio  # noqa: F401 - the fixture
+from twilio.request_validator import RequestValidator
+
+from medimantra.help.relay import classify_reply, find_contact, issue_from
+from medimantra.providers import twilio_calls
+
+
+def add_contact(u, name="Ravi (son)", phone="+91 98765 00210"):
+    return u.post("/v2/help/contacts", json={"name": name, "phone": phone, "auto_contact": False}).json()["contact"]
+
+
+def turn(u, text):
+    r = u.post("/v2/voice/turns", json={"text": text})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def confirm(u, prop_id):
+    r = u.post(f"/v2/voice/proposals/{prop_id}/confirm", headers=u.key())
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_who_and_what_from_one_sentence():
+    contacts = [{"name": "Ravi (son)"}, {"name": "Priya Kumar"}]
+    text = "Hey, call Ravi. I'm having a diabetes issue."
+    assert find_contact(text, contacts)["name"] == "Ravi (son)"
+    assert issue_from(text, contacts[0]) == "I'm having a diabetes issue"
+    assert issue_from("Ravi ko call karo, mujhe chakkar aa raha hai", contacts[0]) == "mujhe chakkar aa raha hai"
+    assert find_contact("call my son, I fell down", contacts)["name"] == "Ravi (son)"
+    assert find_contact("call the doctor", contacts) is None
+
+
+def test_reply_meanings():
+    assert classify_reply("Yes, I'm on my way") == "on_the_way"
+    assert classify_reply("haan main aa raha hoon") == "on_the_way"
+    assert classify_reply("I'll be there in 20 minutes") == "getting_ready"
+    assert classify_reply("मैं थोड़ी देर में आता हूँ") == "getting_ready"
+    assert classify_reply("I'll call her now") == "will_call"
+    assert classify_reply("Sorry, I can't come, I'm at work") == "cannot_come"
+    assert classify_reply("okay") == "other"
+
+
+def test_voice_call_is_confirmed_then_simulated_reply(make_user, run_jobs, owner):
+    u = make_user(name="Kamala")
+    c = add_contact(u)
+    t = turn(u, "Hey, call Ravi. I'm having a diabetes issue.")
+    assert t["intent"] == "call_contact" and t["proposal"]["action"] == "call_contact"
+    assert t["proposal"]["summary"]["contact_name"] == "Ravi (son)"
+    assert t["proposal"]["summary"]["issue"] == "I'm having a diabetes issue"
+    assert u.get("/v2/help/relays").json()["relays"] == []  # nothing happens before Yes
+    out = confirm(u, t["proposal"]["id"])
+    assert out["result"] == "call_started" and out["relay"]["state"] == "queued"
+    rid = out["relay"]["id"]
+    run_jobs(["relay_call"])
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["state"] == "calling"
+    owner.execute("update outbox set available_at = now() where kind = 'relay_simulate'")
+    run_jobs(["relay_simulate"])
+    r = u.get(f"/v2/help/relays/{rid}").json()["relay"]
+    assert r["state"] == "responded" and r["response_status"] == "on_the_way" and r["simulated"]
+    assert r["contact"]["id"] == c["id"]
+    # Another patient cannot see it.
+    assert make_user(name="Other").get(f"/v2/help/relays/{rid}").status_code == 404
+
+
+def test_unknown_person_asks_whom_to_call(make_user):
+    u = make_user(name="Asks")
+    add_contact(u)
+    add_contact(u, name="Priya Kumar", phone="+91 98765 00211")
+    t = turn(u, "call the neighbour, I need help with groceries")
+    assert t["intent"] in ("call_contact", "help", "unclear")
+    if t["intent"] == "call_contact":
+        assert "proposal" not in t and {c["name"] for c in t["contact_choices"]} == {"Ravi (son)", "Priya Kumar"}
+
+
+def test_twilio_call_speaks_message_and_records_reply(make_user, run_jobs, twilio, app):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    u = make_user(name="Kamala")
+    add_contact(u)
+    t = turn(u, "Call Ravi, my sugar is very high")
+    rid = confirm(u, t["proposal"]["id"])["relay"]["id"]
+    run_jobs(["relay_call"])
+    sent = twilio._calls.created[-1]
+    assert sent["to"] == "+919876500210" and "my sugar is very high" in sent["twiml"]
+    assert twilio_calls.relay_url(rid, "reply") in sent["twiml"] and sent["status_callback"] == twilio_calls.relay_url(rid, "status")
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["simulated"] is False
+
+    hook = TestClient(app, base_url="http://testserver")
+
+    def signed(kind, params, auth=AUTH):
+        url = twilio_calls.relay_url(rid, kind)
+        sig = RequestValidator(auth).compute_signature(url, params)
+        return hook.post(f"/v2/webhooks/twilio/relay/{rid}/{kind}", data=params, headers={"X-Twilio-Signature": sig})
+
+    # Forged requests change nothing.
+    assert signed("reply", {"SpeechResult": "I can't come"}, auth="wrong").status_code == 403
+    assert signed("status", {"CallStatus": "in-progress"}).status_code == 204
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["state"] == "answered"
+    ok = signed("reply", {"SpeechResult": "Haan main aa raha hoon", "Confidence": "0.9"})
+    assert ok.status_code == 200 and "<Say" in ok.text
+    r = u.get(f"/v2/help/relays/{rid}").json()["relay"]
+    assert r["state"] == "responded" and r["response_status"] == "on_the_way"
+    assert r["response_text"] == "Haan main aa raha hoon"
+    # A late "completed" callback does not undo the recorded reply.
+    signed("status", {"CallStatus": "completed"})
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["state"] == "responded"
+
+
+def test_twilio_unanswered_call(make_user, run_jobs, twilio, app):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    u = make_user(name="Kamala")
+    add_contact(u)
+    rid = confirm(u, turn(u, "Call Ravi, I fell down")["proposal"]["id"])["relay"]["id"]
+    run_jobs(["relay_call"])
+    params = {"CallStatus": "no-answer"}
+    sig = RequestValidator(AUTH).compute_signature(twilio_calls.relay_url(rid, "status"), params)
+    TestClient(app, base_url="http://testserver").post(
+        f"/v2/webhooks/twilio/relay/{rid}/status", data=params, headers={"X-Twilio-Signature": sig})
+    assert u.get(f"/v2/help/relays/{rid}").json()["relay"]["state"] == "no_answer"

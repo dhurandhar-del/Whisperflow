@@ -7,6 +7,14 @@ MediMantra places two kinds of help call through Twilio when `MM_CALL_PROVIDER=t
 | **Web call**: "Call Ravi from this device" on Get help | The browser gets a 10-minute Twilio Access Token and connects with the Twilio Voice JS SDK, using the computer's microphone, with no phone needed. Twilio asks our webhook what to do. We check Twilio's signature, look up the number in **that patient's own** saved contacts, and reply with: say "Connecting you to Ravi", then dial his phone. |
 | **Alert call**: the Get help countdown | The worker rings the contact with a spoken message ("Kamala Devi needs help. Please call them now."). Get help shows **Connected** only after Twilio reports the call answered (`in-progress` or `completed`). `busy`, `no-answer` and `failed` show as not connected. |
 
+### "Call Ravi, I'm having a diabetes issue": relay calls
+
+The patient says this in the voice pop-up. MediMantra picks **who**, from the saved contacts, and **what**, the rest of the sentence. It asks *"Shall I call Ravi (son) and tell them: 'I'm having a diabetes issue'?"*, and only calls after **Yes**. Twilio phones Ravi, reads out the message in the patient's language, and listens for his spoken answer. MediMantra stores the answer, classifies it (**on the way**, **getting ready**, **will call**, **can't come**) and shows it on screen: *"Ravi is on the way. Ravi said: 'Haan, main aa raha hoon.'"* An unanswered call shows *"Ravi didn't answer. Try someone else, or call 112."*
+
+Relay calls need only steps 1–5 below, plus `MM_TWILIO_WEBHOOK_BASE`. They don't need the API key or the TwiML App. Twilio sends the answer and the call status to `<base>/v2/webhooks/twilio/relay/<id>/reply` and `…/status`, both signature-checked. Without Twilio, the demo simulates Ravi answering "I'm on my way" and labels it as a demo reply.
+
+### Browser calls
+
 ```mermaid
 sequenceDiagram
     actor K as Kamala (browser)
@@ -50,7 +58,10 @@ sequenceDiagram
    MM_TWILIO_TWIML_APP_SID=AP...
    MM_TWILIO_CALLER_ID=+1XXXXXXXXXX
    MM_TWILIO_VOICE_URL=https://inter.collabup.co.in/v2/webhooks/twilio/voice
+   MM_TWILIO_WEBHOOK_BASE=https://inter.collabup.co.in
    ```
+
+   For relay calls only, you can leave out the API key, secret, TwiML App SID and voice URL.
 
    `MM_TWILIO_VOICE_URL` must match the TwiML App's Voice Request URL **exactly**, because the signature check uses it. Then pull the code and restart:
 

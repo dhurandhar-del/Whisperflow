@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
 from ..config import settings
+from ..help import relay
 from ..memory import dates
 from ..memory.routes import search_notes
 from ..providers.models import INTENTS, model_provider
@@ -34,9 +35,9 @@ def reply_locale(text: str, default: str) -> str:
     return default
 
 
-def decide(text: str, locale: str, medicines: list[str]) -> tuple[dict, str]:
+def decide(text: str, locale: str, medicines: list[str], contacts: list[dict] | None = None) -> tuple[dict, str]:
     """Rules first; the model only for language the rules cannot place."""
-    d = rule_decision(text, medicines)
+    d = rule_decision(text, medicines, contacts)
     if d:
         return d, "rules"
     try:
@@ -192,6 +193,25 @@ def propose_vital(cur, actor_id, p: dict, text: str, loc: str) -> dict:
         "display_text": replies.say(loc, "confirm_vital", date=replies.fmt_date(now.date(), loc), readings=label),
         "proposal": {**prop, "summary": {"readings": readings, "label": label, "measured_at": now,
                                          "time": replies.fmt_time(now.strftime("%H:%M"), loc)}},
+    }
+
+
+def propose_call(cur, actor_id, p: dict, d: dict, text: str, loc: str) -> dict:
+    """Who to call and what to tell them, confirmed before any call."""
+    cur.execute("select id, name from help_contacts where patient_id = %s order by created_at", (p["id"],))
+    contacts = cur.fetchall()
+    if not contacts:
+        return {"intent": "call_contact", "display_text": replies.say(loc, "call_no_contacts"), "navigate": "/help"}
+    c = relay.find_contact(d.get("query") or "", contacts) or relay.find_contact(text, contacts)
+    issue = (d.get("note_text") or relay.issue_from(text, c)).strip()[:300]
+    if not c:
+        return {"intent": "call_contact", "display_text": replies.say(loc, "call_who"), "issue": issue,
+                "contact_choices": [{"id": x["id"], "name": x["name"]} for x in contacts[:5]]}
+    prop = new_proposal(cur, actor_id, p["id"], "call_contact", None, {"contact_id": str(c["id"]), "issue": issue})
+    return {
+        "intent": "call_contact",
+        "display_text": replies.say(loc, "confirm_call" if issue else "confirm_call_plain", name=c["name"], text=issue),
+        "proposal": {**prop, "summary": {"contact_id": c["id"], "contact_name": c["name"], "issue": issue}},
     }
 
 

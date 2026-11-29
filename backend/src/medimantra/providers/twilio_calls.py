@@ -21,6 +21,60 @@ from .connect import Outcome, e164
 VOICE = {"voice": "Polly.Aditi", "language": "en-IN"}
 
 
+# Twilio <Say> voices and <Gather> speech languages per patient language.
+LANG = {
+    "en": ({"voice": "Polly.Aditi", "language": "en-IN"}, "en-IN"),
+    "hi": ({"voice": "Polly.Aditi", "language": "hi-IN"}, "hi-IN"),
+    "te": ({"voice": "Google.te-IN-Standard-A", "language": "te-IN"}, "te-IN"),
+}
+
+
+def webhook_base() -> str:
+    s = settings()
+    if s.twilio_webhook_base:
+        return s.twilio_webhook_base.rstrip("/")
+    if "/v2/" in s.twilio_voice_url:
+        return s.twilio_voice_url.split("/v2/", 1)[0]
+    return s.public_origin.rstrip("/")
+
+
+def relay_url(relay_id, kind: str) -> str:
+    return f"{webhook_base()}/v2/webhooks/twilio/relay/{relay_id}/{kind}"
+
+
+def relay_twiml(relay_id, locale: str, lines: list[str], no_reply: str) -> str:
+    """Speak the message, then listen for the contact's spoken answer."""
+    from twilio.twiml.voice_response import VoiceResponse
+
+    say, speech_lang = LANG.get(locale, LANG["en"])
+    vr = VoiceResponse()
+    gather = vr.gather(input="speech", action=relay_url(relay_id, "reply"), method="POST", language=speech_lang,
+                       speech_timeout="auto", timeout=8, action_on_empty_result=True)
+    for line in lines:
+        gather.say(line, **say)
+    vr.say(no_reply, **say)
+    return str(vr)
+
+
+def say_twiml(locale: str, text: str) -> str:
+    from twilio.twiml.voice_response import VoiceResponse
+
+    vr = VoiceResponse()
+    vr.say(text, **LANG.get(locale, LANG["en"])[0])
+    vr.hangup()
+    return str(vr)
+
+
+def place_relay_call(relay_id, phone: str, twiml: str) -> Outcome:
+    s = settings()
+    call = client().calls.create(
+        to=e164(phone), from_=s.twilio_caller_id, twiml=twiml, timeout=30,
+        status_callback=relay_url(relay_id, "status"), status_callback_method="POST",
+        status_callback_event=["answered", "completed"],
+    )
+    return Outcome("unknown", call.sid)
+
+
 def enabled() -> bool:
     s = settings()
     return s.call_provider == "twilio" and bool(s.twilio_account_sid and s.twilio_auth_token)

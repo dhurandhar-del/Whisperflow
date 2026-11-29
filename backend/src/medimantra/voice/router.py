@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from ..help.relay import CALL_RX, find_contact, issue_from
 from ..vitals.parse import parse_readings
 
 P = lambda *xs: re.compile("|".join(xs), re.IGNORECASE)
@@ -69,12 +70,17 @@ def strip_note_lead(text: str) -> str:
     return t.strip() or text.strip()
 
 
-def rule_decision(text: str, medicines: list[str]) -> dict | None:
+def rule_decision(text: str, medicines: list[str], contacts: list[dict] | None = None) -> dict | None:
     t = norm(text)
     base = {"medicine": None, "time_of_day": time_of_day(t), "dose_action": None, "note_text": None,
             "date_text": None, "query": None}
     if not t:
         return None
+    # "Call Ravi, I'm having a diabetes issue": a named saved contact plus a call word.
+    if contacts and CALL_RX.search(t):
+        c = find_contact(t, contacts)
+        if c:
+            return base | {"intent": "call_contact", "query": c["name"], "note_text": issue_from(t, c)}
     if HELP.search(t):
         return base | {"intent": "help"}
     if SAVE_NOTE.search(t):

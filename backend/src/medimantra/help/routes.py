@@ -210,3 +210,36 @@ def end_web_call(contact_id: str, actor: Actor = Depends(current_actor)):
     connect.end_contact(contact_id)
     redis_client().delete(f"webcall:{contact_id}")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------
+# Relay calls ("Call Ravi, I'm having a diabetes issue"), started by voice.
+# ---------------------------------------------------------------------
+
+RELAY_FIELDS = ("id", "state", "issue", "response_text", "response_status", "response_at", "simulated", "created_at",
+                "updated_at")
+
+
+def relay_view(r: dict, contact_name: str) -> dict:
+    return {k: r[k] for k in RELAY_FIELDS} | {"contact": {"id": r["contact_id"], "name": contact_name}}
+
+
+@router.get("/relays")
+def list_relays(actor: Actor = Depends(current_actor)):
+    with actor_tx(actor.account_id) as cur:
+        p = own_profile(cur, actor)
+        cur.execute("select r.*, c.name as contact_name from help_relays r join help_contacts c on c.id = r.contact_id"
+                    " where r.patient_id = %s order by r.created_at desc limit 10", (p["id"],))
+        return {"relays": [relay_view(r, r["contact_name"]) for r in cur.fetchall()]}
+
+
+@router.get("/relays/{relay_id}")
+def get_relay(relay_id: UUID, actor: Actor = Depends(current_actor)):
+    with actor_tx(actor.account_id) as cur:
+        p = own_profile(cur, actor)
+        cur.execute("select r.*, c.name as contact_name from help_relays r join help_contacts c on c.id = r.contact_id"
+                    " where r.id = %s and r.patient_id = %s", (relay_id, p["id"]))
+        r = cur.fetchone()
+        if not r:
+            raise not_found()
+    return {"relay": relay_view(r, r["contact_name"])}

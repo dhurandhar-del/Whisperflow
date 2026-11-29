@@ -6,10 +6,11 @@ import { LifeBuoy, Phone, PhoneCall, PhoneOff, Trash2, UserPlus } from "lucide-r
 import { api, ApiError, isUncertain } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { LOCALES } from "@/lib/format";
-import type { HelpAttempt, HelpContact, HelpState } from "@/lib/types";
+import type { HelpAttempt, HelpContact, HelpState, Relay } from "@/lib/types";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { useRequestKey } from "@/components/use-request-key";
 import { WebCall } from "@/components/help/web-call";
+import { RelayStatus } from "@/components/help/relay-status";
 import { Card, CardTitle, Chip, Notice, SimulatedBadge, Toggle, btn, field } from "@/components/ui";
 
 const ACTIVE: HelpState[] = ["scheduled", "dispatching"];
@@ -21,11 +22,13 @@ const ACTIVE: HelpState[] = ["scheduled", "dispatching"];
  * big Cancel, then shows only the state the API reports: "unknown" is "Not
  * confirmed", never success. No decorative motion on this screen.
  */
-export function HelpClient({ initialContacts, simulated, autoStart = false, webCalling = false }: {
+export function HelpClient({ initialContacts, simulated, autoStart = false, webCalling = false, relays = [] }: {
   initialContacts: HelpContact[];
   simulated: boolean;
-  /** Amazon Connect is configured: offer "Call … from this device". */
+  /** A browser call provider is configured: offer "Call … from this device". */
   webCalling?: boolean;
+  /** Recent "call Ravi and tell him…" requests made by voice. */
+  relays?: Relay[];
   /** True only when the patient tapped "Get help" on Home: the countdown starts at once. */
   autoStart?: boolean;
 }) {
@@ -237,6 +240,19 @@ export function HelpClient({ initialContacts, simulated, autoStart = false, webC
       </section>
 
       {msg ? <Notice kind={msg.kind}>{msg.text}</Notice> : null}
+
+      {relays.length ? (
+        <Card aria-labelledby="relays-title">
+          <CardTitle id="relays-title">{t.v3.relay.recent}</CardTitle>
+          <ul className="flex flex-col gap-3">
+            {relays.slice(0, 5).map((r) => (
+              <li key={r.id}>
+                <RelayStatus initial={r} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
 
       <Card aria-labelledby="contacts-title">
         <CardTitle id="contacts-title">{t.help.contactsTitle}</CardTitle>

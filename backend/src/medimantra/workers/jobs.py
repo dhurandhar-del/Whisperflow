@@ -10,7 +10,8 @@ from datetime import UTC, datetime, timedelta
 from psycopg.types.json import Jsonb
 
 from ..db import enqueue, worker_tx
-from ..providers import calls, connect, simulated
+from ..help import relay
+from ..providers import calls, connect, simulated, twilio_calls
 from ..providers.models import model_provider
 from ..schedules import logic
 
@@ -251,6 +252,72 @@ def help_reconcile(payload: dict) -> None:
     raise Retry("call still ringing")
 
 
+def relay_call(payload: dict) -> None:
+    """Phone the contact and pass on the patient's message (Twilio), or
+    simulate the contact's answer when no call provider is configured."""
+    rid = payload["relay_id"]
+    with worker_tx() as cur:
+        cur.execute("update help_relays set state = 'calling', updated_at = now() where id = %s and state = 'queued' returning *",
+                    (rid,))
+        r = cur.fetchone()
+        if not r:
+            return
+        cur.execute("select c.name, c.phone, p.display_name from help_contacts c join patient_profiles p on p.id = c.patient_id"
+                    " where c.id = %s", (r["contact_id"],))
+        who = cur.fetchone()
+    if not twilio_calls.enabled():
+        with worker_tx() as cur:
+            enqueue(cur, "relay_simulate", f"relay-sim:{rid}", {"relay_id": rid}, r["patient_id"], delay_seconds=6)
+        return
+    first = who["display_name"].split(" ")[0]
+    lines = relay.spoken_message(r["locale"], who["display_name"], who["name"], r["issue"])
+    twiml = twilio_calls.relay_twiml(rid, r["locale"], lines, relay.script(r["locale"], "no_reply", patient=first))
+    try:
+        out = twilio_calls.place_relay_call(rid, who["phone"], twiml)
+    except Exception as e:  # noqa: BLE001
+        log.warning("relay call failed: %s", type(e).__name__)
+        out = connect.Outcome("unknown", "")
+    with worker_tx() as cur:
+        if out.provider_ref:
+            cur.execute("update help_relays set provider_ref = %s, simulated = false, updated_at = now() where id = %s",
+                        (out.provider_ref, rid))
+            # A safety net in case Twilio's status callback never arrives.
+            enqueue(cur, "relay_reconcile", f"relay-reconcile:{rid}", {"relay_id": rid}, r["patient_id"], delay_seconds=120)
+        else:
+            cur.execute("update help_relays set state = 'failed', simulated = false, updated_at = now() where id = %s", (rid,))
+
+
+def relay_simulate(payload: dict) -> None:
+    """Demo only: the contact 'answers' that they are on the way (marked simulated)."""
+    with worker_tx() as cur:
+        cur.execute("select locale from help_relays where id = %s", (payload["relay_id"],))
+        r = cur.fetchone()
+        text = {"hi": "हाँ, मैं आ रहा हूँ।", "te": "సరే, నేను వస్తున్నాను."}.get(r["locale"] if r else "en", "Okay, I'm on my way.")
+        cur.execute("update help_relays set state = 'responded', response_text = %s, response_status = 'on_the_way',"
+                    " response_at = now(), updated_at = now() where id = %s and state in ('calling', 'answered') and simulated",
+                    (text, payload["relay_id"]))
+
+
+def relay_reconcile(payload: dict) -> None:
+    """If Twilio's callbacks were missed, read the call's final status."""
+    with worker_tx() as cur:
+        cur.execute("select * from help_relays where id = %s", (payload["relay_id"],))
+        r = cur.fetchone()
+    if not r or r["state"] not in ("calling", "answered") or not r["provider_ref"]:
+        return
+    status = twilio_calls.client().calls(r["provider_ref"]).fetch().status
+    status = getattr(status, "value", status)
+    with worker_tx() as cur:
+        if status in ("busy", "no-answer"):
+            cur.execute("update help_relays set state = 'no_answer', updated_at = now() where id = %s and state = 'calling'", (r["id"],))
+        elif status in ("failed", "canceled"):
+            cur.execute("update help_relays set state = 'failed', updated_at = now() where id = %s and state = 'calling'", (r["id"],))
+        elif status == "completed":
+            cur.execute("update help_relays set state = 'answered', updated_at = now() where id = %s and state = 'calling'", (r["id"],))
+        else:
+            raise Retry("relay call still in progress")
+
+
 def maintenance(payload: dict) -> None:
     with worker_tx() as cur:
         cur.execute("delete from voice_proposals where expires_at < now() - interval '10 minutes'")
@@ -273,5 +340,8 @@ HANDLERS = {
     "visit_reconcile": visit_reconcile,
     "help_dispatch": help_dispatch,
     "help_reconcile": help_reconcile,
+    "relay_call": relay_call,
+    "relay_simulate": relay_simulate,
+    "relay_reconcile": relay_reconcile,
     "maintenance": maintenance,
 }

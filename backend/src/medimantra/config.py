@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     twilio_twiml_app_sid: str = ""  # its Voice URL is twilio_voice_url
     twilio_caller_id: str = ""  # a Twilio number (E.164)
     twilio_voice_url: str = ""  # exactly as set in the TwiML App, for signature checks
+    # Public base URL Twilio calls back for relay calls, e.g. https://inter.collabup.co.in
+    # (defaults to MM_TWILIO_VOICE_URL's origin).
+    twilio_webhook_base: str = ""
     webhook_secret: str = "dev-webhook-secret-change-me"
 
     # Limits

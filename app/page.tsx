@@ -4,11 +4,12 @@ import { Bell, LifeBuoy, Mic } from "lucide-react";
 import { apiGet, getDisplay, homeFor, requireRole } from "@/lib/api-server";
 import { getDictionary, type Dictionary } from "@/lib/i18n";
 import { dateIn, fmtClock, fmtDate, fmtTimeIn } from "@/lib/format";
-import type { HealthSummary, HelpContact, Language, Me, Sharing, Today, Visit } from "@/lib/types";
+import type { HealthSummary, HelpContact, Language, Me, Relay, Sharing, Today, Visit } from "@/lib/types";
 import { Card, CardTitle, Chip, btn } from "@/components/ui";
 import { TakeNext } from "@/components/home/take-next";
 import { FamilyHome } from "@/components/family/people-list";
 import { VoiceTrigger } from "@/components/voice/voice-sheet";
+import { RelayStatus } from "@/components/help/relay-status";
 
 export default async function Home() {
   const me = await requireRole("patient", "family", "clinician", "new");
@@ -28,6 +29,10 @@ function untilText(dueAt: string, t: Dictionary): string | null {
   return mins < 60 ? t.v3.home.minutes(mins) : t.v3.home.hours(Math.floor(mins / 60), mins % 60);
 }
 
+function isRecent(iso: string, withinMs: number) {
+  return Date.now() - new Date(iso).getTime() < withinMs;
+}
+
 function joinNames(names: string[], t: Dictionary) {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${t.v3.home.and} ${names[names.length - 1]}`;
 }
@@ -35,13 +40,16 @@ function joinNames(names: string[], t: Dictionary) {
 async function PatientHome({ me }: { me: Me }) {
   const { lang } = await getDisplay();
   const t = getDictionary(lang);
-  const [today, health, visits, sharing, help] = await Promise.all([
+  const [today, health, visits, sharing, help, relays] = await Promise.all([
     apiGet<Today>("/v2/today"),
     apiGet<HealthSummary>("/v2/health/summary"),
     apiGet<{ time_zone: string; visits: Visit[] }>("/v2/visits"),
     apiGet<Sharing>("/v2/family/sharing"),
     apiGet<{ contacts: HelpContact[] }>("/v2/help/contacts"),
+    apiGet<{ relays: Relay[] }>("/v2/help/relays"),
   ]);
+  // The latest call for help from the last 3 hours, e.g. "Ravi is on the way".
+  const latestRelay = relays.relays.find((r) => isRecent(r.created_at, 3 * 3600_000));
   const tz = today.patient.time_zone;
   const firstName = (me.profile?.display_name ?? "").split(" ")[0];
   const contact = help.contacts.find((c) => c.auto_contact) ?? help.contacts[0];
@@ -60,7 +68,11 @@ async function PatientHome({ me }: { me: Me }) {
         <NextCard today={today} t={t} lang={lang} />
         <Card delay={2} className="justify-between">
           <CardTitle>{t.v3.home.needHelp}</CardTitle>
-          <p className="text-lg text-ink-muted">{contact ? t.v3.home.helpBody(contact.name) : t.v3.home.helpNoContact}</p>
+          {latestRelay ? (
+            <RelayStatus initial={latestRelay} compact />
+          ) : (
+            <p className="text-lg text-ink-muted">{contact ? t.v3.home.helpBody(contact.name) : t.v3.home.helpNoContact}</p>
+          )}
           <Link href="/help?start=1" className={`${btn.help} min-h-[4.5rem] w-full text-[1.222rem]`}>
             <LifeBuoy aria-hidden="true" className="size-7" />
             {t.v3.home.getHelp}

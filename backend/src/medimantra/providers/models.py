@@ -22,7 +22,8 @@ from ..errors import APIError
 
 log = logging.getLogger("medimantra.models")
 
-INTENTS = ["schedule_question", "dose_report", "save_note", "find_note", "log_vital", "visit", "help", "guide", "unclear"]
+INTENTS = ["schedule_question", "dose_report", "save_note", "find_note", "log_vital", "call_contact", "visit", "help", "guide",
+           "unclear"]
 
 DECISION_SCHEMA = {
     "type": "object",
@@ -46,6 +47,9 @@ Return only the schema. Never give medical advice and never invent medicines.
 - schedule_question: what to take now/next/today.
 - save_note: they want to remember a health observation (symptom, reading, doctor's words).
 - find_note: they ask about something they noted before.
+- call_contact: they ask to call a specific person (a family member or saved contact) and pass on what is wrong,
+  e.g. "Call Ravi, I'm having a diabetes issue". Put the person's name as spoken, in Latin letters, in query, and
+  what to tell them (without the name or "call") in note_text.
 - log_vital: they report a blood pressure, sugar, pulse or weight reading to save (e.g. "BP 130 over 82").
 - visit: doctor appointment or consultation.
 - help: they want urgent help or to call someone.
@@ -144,6 +148,22 @@ class OpenAIProvider:
         ) as resp:
             yield from resp.iter_bytes(8192)
 
+    def classify_reply(self, text: str) -> str:
+        """What a contact's spoken answer to a help call means."""
+        r = self.client.responses.create(
+            model=self.s.decision_model,
+            instructions=("A family member was phoned because an older relative needs help. Classify their spoken reply "
+                          "(English, Hindi, Telugu or mixed): on_the_way (coming now), getting_ready (will come soon), "
+                          "will_call (will phone the patient), cannot_come, or other."),
+            input=text[:500],
+            text={"format": {"type": "json_schema", "name": "reply", "strict": True, "schema": {
+                "type": "object", "additionalProperties": False, "required": ["status"],
+                "properties": {"status": {"type": "string",
+                                          "enum": ["on_the_way", "getting_ready", "will_call", "cannot_come", "other"]}}}}},
+            store=False,
+        )
+        return json.loads(r.output_text)["status"]
+
     def extract_prescription(self, image: bytes, mime: str) -> dict:
         b64 = base64.b64encode(image).decode()
         r = self.client.responses.create(
@@ -207,6 +227,11 @@ class FakeProvider:
         # A valid, silent MPEG frame header followed by the text length; enough
         # for clients and tests to exercise the stream path.
         yield b"\xff\xfb\x90\x00" + len(text).to_bytes(4, "big")
+
+    def classify_reply(self, text: str) -> str:
+        from ..help.relay import classify_reply
+
+        return classify_reply(text)
 
     def extract_prescription(self, image: bytes, mime: str) -> dict:
         marker = image[-400:].decode("latin-1", "ignore")

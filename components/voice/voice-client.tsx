@@ -6,7 +6,8 @@ import { BookOpen, Check, ChevronRight, HeartPulse, Mic, NotebookPen, Send, Undo
 import { api, ApiError, isUncertain, newKey } from "@/lib/api";
 import { errorText } from "@/lib/i18n";
 import { fmtClock, fmtDate } from "@/lib/format";
-import type { ConfirmResult, DoseProposal, NoteProposal, VitalProposal, VoiceChoice, VoiceTurn } from "@/lib/types";
+import type { CallProposal, ConfirmResult, DoseProposal, NoteProposal, VitalProposal, VoiceChoice, VoiceTurn } from "@/lib/types";
+import { RelayStatus } from "@/components/help/relay-status";
 import { LogoMark } from "@/components/brand";
 import { useLanguage, useT } from "@/components/i18n-provider";
 import { DoseStatusBadge } from "@/components/dose-status";
@@ -141,7 +142,7 @@ export function VoiceClient({ autoListen = false, compact = false, onCommitted }
     }
   }
 
-  async function confirm(entry: Entry, proposal: DoseProposal | NoteProposal | VitalProposal) {
+  async function confirm(entry: Entry, proposal: DoseProposal | NoteProposal | VitalProposal | CallProposal) {
     const key = confirmKeys.current.get(proposal.id) ?? newKey();
     confirmKeys.current.set(proposal.id, key);
     patch(entry.id, { proposalState: "confirming", proposalError: null });
@@ -387,6 +388,7 @@ export function VoiceClient({ autoListen = false, compact = false, onCommitted }
                   void ask(body, null, body);
                 }}
                 onUndo={() => undo(entry)}
+                onAsk={(text) => void ask({ text }, text, { text })}
                 busy={phase !== "idle"}
               />
             ) : entry.error ? (
@@ -411,14 +413,17 @@ function TurnView({
   onCancel,
   onChoice,
   onUndo,
+  onAsk,
   busy,
 }: {
   entry: Entry;
   onReplay: (url: string) => void;
-  onConfirm: (p: DoseProposal | NoteProposal | VitalProposal) => void;
+  onConfirm: (p: DoseProposal | NoteProposal | VitalProposal | CallProposal) => void;
   onCancel: () => void;
   onChoice: (c: VoiceChoice) => void;
   onUndo: () => void;
+  /** Ask again with this text (e.g. after picking whom to call). */
+  onAsk: (text: string) => void;
   busy: boolean;
 }) {
   const t = useT();
@@ -458,9 +463,17 @@ function TurnView({
       {p ? (
         <section aria-label={t.voice.confirmTitle} className="flex flex-col gap-1">
           <h3 className="text-lg font-normal text-accent">
-            {p.action === "save_vital" ? t.v3.voice.shallSave : p.action === "save_note" ? t.v3.voice.shallNote : t.v3.voice.shallRecord}
+            {p.action === "call_contact"
+              ? t.v3.relay.shallCall(p.summary.contact_name)
+              : p.action === "save_vital"
+                ? t.v3.voice.shallSave
+                : p.action === "save_note"
+                  ? t.v3.voice.shallNote
+                  : t.v3.voice.shallRecord}
           </h3>
-          {p.action === "save_vital" ? (
+          {p.action === "call_contact" ? (
+            <p className="text-2xl leading-snug font-bold md:text-[1.556rem]">“{p.summary.issue || t.v3.relay.plainHelp}”</p>
+          ) : p.action === "save_vital" ? (
             <p className="text-2xl leading-snug font-bold md:text-[1.556rem]">
               {p.summary.label}
               <br />
@@ -492,7 +505,11 @@ function TurnView({
                 ) : (
                   <>
                     <Check aria-hidden="true" className="size-6" strokeWidth={3} />
-                    {p.action === "dose_taken" || p.action === "dose_skipped" ? t.v3.voice.yes : t.v3.voice.yesSave}
+                    {p.action === "call_contact"
+                      ? t.v3.relay.yesCall(p.summary.contact_name)
+                      : p.action === "dose_taken" || p.action === "dose_skipped"
+                        ? t.v3.voice.yes
+                        : t.v3.voice.yesSave}
                   </>
                 )}
               </button>
@@ -514,8 +531,12 @@ function TurnView({
           ) : null}
           {state === "committed" && entry.committed ? (
             <div className="saved-in mt-3 flex flex-col gap-3">
-              <Notice kind="success">{entry.committed.display_text}</Notice>
-              {entry.committed.result === "dose_recorded" ? (
+              {entry.committed.result === "call_started" ? (
+                <RelayStatus initial={entry.committed.relay} />
+              ) : (
+                <Notice kind="success">{entry.committed.display_text}</Notice>
+              )}
+              {entry.committed.result === "call_started" ? null : entry.committed.result === "dose_recorded" ? (
                 entry.undo === "done" ? (
                   <Notice kind="info">{t.voice.undoDone}</Notice>
                 ) : (
@@ -545,6 +566,22 @@ function TurnView({
             </div>
           ) : null}
         </section>
+      ) : null}
+
+      {turn.contact_choices?.length ? (
+        <div role="group" aria-label={t.v3.relay.whom} className="flex flex-col gap-2">
+          {turn.contact_choices.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              disabled={busy}
+              onClick={() => onAsk(`Call ${c.name}. ${turn.issue ?? ""}`.trim())}
+              className={`${btn.secondary} justify-start`}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
       ) : null}
 
       {turn.choices?.length ? (

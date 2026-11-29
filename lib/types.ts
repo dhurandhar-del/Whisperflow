@@ -197,6 +197,28 @@ export type VitalProposal = {
   summary: { readings: VitalReading[]; label: string; measured_at: string; time: string };
 };
 
+export type RelayStatusKind = "on_the_way" | "getting_ready" | "will_call" | "cannot_come" | "other";
+export type RelayState = "queued" | "calling" | "answered" | "responded" | "no_answer" | "failed" | "unknown";
+export type Relay = {
+  id: string;
+  state: RelayState;
+  issue: string;
+  response_text: string | null;
+  response_status: RelayStatusKind | null;
+  response_at: string | null;
+  simulated: boolean;
+  created_at: string;
+  updated_at: string;
+  contact: { id: string; name: string };
+};
+
+export type CallProposal = {
+  id: string;
+  action: "call_contact";
+  expires_at: string;
+  summary: { contact_id: string; contact_name: string; issue: string };
+};
+
 export type VoiceChoice = {
   occurrence_id: string;
   dose_action: "taken" | "skipped";
@@ -213,7 +235,9 @@ export type VoiceTurn = {
   speech_url: string;
   intent: string;
   display_text: string;
-  proposal?: DoseProposal | NoteProposal | VitalProposal;
+  proposal?: DoseProposal | NoteProposal | VitalProposal | CallProposal;
+  contact_choices?: { id: string; name: string }[];
+  issue?: string;
   choices?: VoiceChoice[];
   notes?: Note[];
   sources?: GuideSource[];
@@ -231,7 +255,8 @@ export type ConfirmResult =
       speech_url: string;
     }
   | { result: "note_saved"; note: Note; display_text: string; speech_url: string }
-  | { result: "vital_saved"; readings: Vital[]; display_text: string; speech_url: string };
+  | { result: "vital_saved"; readings: Vital[]; display_text: string; speech_url: string }
+  | { result: "call_started"; relay: Relay; display_text: string; speech_url: string };
 
 export type Grant = { id: string; scopes: Scope[]; relationship: string; created_at: string; grantee: string };
 export type PendingInvite = {

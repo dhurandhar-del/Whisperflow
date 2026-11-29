@@ -14,8 +14,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from ..config import settings
-from ..db import actor_tx, audit
+from ..db import actor_tx, audit, worker_tx
 from ..providers import twilio_calls
+from . import relay
 
 router = APIRouter(prefix="/v2/webhooks/twilio", tags=["webhooks"])
 log = logging.getLogger("medimantra.twilio")
@@ -51,3 +52,67 @@ async def voice(request: Request):
             return _xml(twilio_calls.reject_twiml())
         audit(cur, account_id, row["patient_id"], "help.web_call", "help_contact", row["id"])
     return _xml(twilio_calls.dial_twiml(row["name"], row["phone"]))
+
+
+# ---------------------------------------------------------------------
+# Relay calls: the contact's spoken answer and the call's status.
+# Both URLs are exactly the ones we gave Twilio, so the signature check
+# uses them as-is.
+# ---------------------------------------------------------------------
+
+
+def _relay_row(cur, relay_id: UUID) -> dict | None:
+    cur.execute("select r.*, p.display_name from help_relays r join patient_profiles p on p.id = r.patient_id"
+                " where r.id = %s", (relay_id,))
+    return cur.fetchone()
+
+
+async def _signed_form(request: Request, relay_id: UUID, kind: str) -> dict | None:
+    form = await request.form()
+    params = {k: str(v) for k, v in form.items()}
+    url = twilio_calls.relay_url(relay_id, kind)
+    if not twilio_calls.valid_signature(url, params, request.headers.get("x-twilio-signature", "")):
+        log.warning("twilio relay webhook: bad signature")
+        return None
+    return params
+
+
+@router.post("/relay/{relay_id}/reply")
+async def relay_reply(relay_id: UUID, request: Request):
+    params = await _signed_form(request, relay_id, "reply")
+    if params is None:
+        return _xml(twilio_calls.reject_twiml(), 403)
+    said = (params.get("SpeechResult") or "").strip()[:1000]
+    with worker_tx() as cur:
+        r = _relay_row(cur, relay_id)
+        if not r:
+            return _xml(twilio_calls.reject_twiml())
+        first = r["display_name"].split(" ")[0]
+        if not said:
+            cur.execute("update help_relays set state = 'answered', updated_at = now() where id = %s and state = 'calling'",
+                        (relay_id,))
+            return _xml(twilio_calls.say_twiml(r["locale"], relay.script(r["locale"], "no_reply", patient=first)))
+        cur.execute(
+            "update help_relays set state = 'responded', response_text = %s, response_status = %s, response_at = now(),"
+            " updated_at = now() where id = %s",
+            (said, relay.classify_reply_smart(said), relay_id),
+        )
+        cur.execute("insert into audit_events (patient_id, action, resource_kind, resource_id) values (%s, 'relay.responded',"
+                    " 'help_relay', %s)", (r["patient_id"], relay_id))
+    return _xml(twilio_calls.say_twiml(r["locale"], relay.script(r["locale"], "thanks", patient=first)))
+
+
+@router.post("/relay/{relay_id}/status")
+async def relay_status(relay_id: UUID, request: Request):
+    params = await _signed_form(request, relay_id, "status")
+    if params is None:
+        return Response(status_code=403)
+    status = params.get("CallStatus", "")
+    new = {"in-progress": "answered", "completed": "answered", "busy": "no_answer", "no-answer": "no_answer",
+           "failed": "failed", "canceled": "failed"}.get(status)
+    if new:
+        with worker_tx() as cur:
+            # Never move backwards: a recorded reply stays recorded.
+            cur.execute("update help_relays set state = %s, updated_at = now() where id = %s and state = 'calling'",
+                        (new, relay_id))
+    return Response(status_code=204)

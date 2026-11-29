@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field
 
 from ..common import RequestKey, own_profile
 from ..config import settings
-from ..db import actor_tx, audit
+from ..db import actor_tx, audit, enqueue
 from ..errors import APIError, conflict, not_found
+from ..help.routes import relay_view
 from ..identity.service import Actor, current_actor
 from ..providers.models import model_provider
 from ..ratelimit import client as redis_client
@@ -80,6 +81,8 @@ def _run_turn(actor: Actor, body: TextTurn, audio: bytes | None, mime: str | Non
     with actor_tx(actor.account_id) as cur:
         p = own_profile(cur, actor)
         medicines = [i["medicine_name"] for i in logic.open_items(cur, p["id"])]
+        cur.execute("select id, name from help_contacts where patient_id = %s", (p["id"],))
+        contacts = cur.fetchall()
     loc = body.locale or p["locale"]
     transcript = body.text
     if audio is not None:
@@ -101,7 +104,7 @@ def _run_turn(actor: Actor, body: TextTurn, audio: bytes | None, mime: str | Non
                                              "static_key": "no_audio"}, "none")
     else:
         loc = service.reply_locale(transcript, loc)
-        decision, via = service.decide(transcript, loc, medicines)
+        decision, via = service.decide(transcript, loc, medicines, contacts)
     intent = decision.get("intent", "unclear")
 
     # 2. Resolve inside the patient's scope.
@@ -115,6 +118,8 @@ def _run_turn(actor: Actor, body: TextTurn, audio: bytes | None, mime: str | Non
             out = service.propose_note(cur, actor.account_id, p, decision, transcript, loc)
         elif intent == "find_note":
             out = service.find_notes(cur, p, decision, transcript, loc)
+        elif intent == "call_contact":
+            out = service.propose_call(cur, actor.account_id, p, decision, transcript, loc)
         elif intent == "log_vital":
             out = service.propose_vital(cur, actor.account_id, p, transcript, loc)
         elif intent == "help":
@@ -229,6 +234,22 @@ def confirm(proposal_id: UUID, actor: Actor = Depends(current_actor), idempotenc
             text = replies.say(loc, f"saved_{kind}", name=occ["medicine_name"], time=replies.fmt_time(occ["local_time"], loc))
             out = {"result": "dose_recorded", "occurrence": occ, "event_id": result["event_id"],
                    "undo": {"occurrence_id": occ["id"], "expected_revision": occ["revision"]}}
+        elif prop["action"] == "call_contact":
+            pl = prop["payload"]
+            cur.execute("select id, name from help_contacts where id = %s and patient_id = %s", (pl["contact_id"], p["id"]))
+            contact = cur.fetchone()
+            if not contact:
+                raise APIError(409, "proposal_stale", detail={"reason": "contact_removed"})
+            cur.execute(
+                "insert into help_relays (patient_id, contact_id, created_by, issue, locale) values (%s,%s,%s,%s,%s)"
+                " returning *",
+                (p["id"], contact["id"], actor.account_id, pl.get("issue", ""), loc),
+            )
+            r = cur.fetchone()
+            enqueue(cur, "relay_call", f"relay:{r['id']}", {"relay_id": str(r["id"])}, p["id"])
+            audit(cur, actor.account_id, p["id"], "relay.request", "help_relay", r["id"])
+            text = replies.say(loc, "calling", name=contact["name"])
+            out = {"result": "call_started", "relay": relay_view(r, contact["name"])}
         elif prop["action"] == "save_vital":
             pl = prop["payload"]
             when = datetime.fromisoformat(pl["measured_at"])
