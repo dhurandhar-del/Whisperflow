@@ -45,7 +45,7 @@ export function AppNav({ role }: { role: Role }) {
     <nav
       data-app-nav
       aria-label={t.nav.label}
-      className="glass fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-40 rounded-full p-1.5 shadow-[var(--shadow-nav)] md:inset-x-auto md:bottom-6 md:left-1/2 md:-translate-x-1/2 md:p-2.5"
+      className="glass fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-40 rounded-full p-1.5 shadow-[var(--shadow-nav)] md:inset-x-auto md:bottom-6 md:left-1/2 md:w-max md:max-w-[calc(100vw-2rem)] md:-translate-x-1/2 md:p-2.5"
     >
       <ul className="flex items-center justify-between gap-0.5 md:justify-center md:gap-1">
         {tabs.map(({ href, label, Icon, mic }) => {
