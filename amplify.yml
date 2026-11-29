@@ -11,6 +11,9 @@ frontend:
     build:
       commands:
         - test -n "$API_ORIGIN" || (echo "API_ORIGIN is not set" && exit 1)
+        # Amplify env vars exist only at build time; server code also reads
+        # API_ORIGIN at request time, so persist it for the SSR runtime.
+        - echo "API_ORIGIN=$API_ORIGIN" >> .env.production
         - npm run build
   artifacts:
     baseDirectory: .next
