@@ -1,12 +1,21 @@
 # MediMantra v2 backend on a single EC2 host: PostgreSQL (AGE + pgvector),
 # Redis, the API, the outbox worker, and Caddy for automatic HTTPS.
-# Only Caddy publishes ports. Secrets come from ./.env (see .env.prod.example).
+# The API listens on 127.0.0.1:8000 for a host reverse proxy (nginx + certbot).
+# On a fresh host, `--profile caddy` adds Caddy on 80/443 with automatic HTTPS.
+# Secrets come from ./.env (see .env.prod.example).
 name: medimantra
 services:
   db:
     build: ../../infra/postgres
     image: medimantra/postgres-age-vector:16
-    command: ["postgres", "-c", "shared_preload_libraries=age"]
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=age
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-60}
     environment:
       POSTGRES_USER: mm_owner
       POSTGRES_PASSWORD: ${OWNER_DB_PASSWORD:?}
@@ -20,7 +29,7 @@ services:
 
   redis:
     image: redis:7.4-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -45,7 +54,9 @@ services:
 
   api:
     image: medimantra/api:latest
+    command: ["uvicorn", "medimantra.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--workers", "${API_WORKERS:-2}", "--no-access-log"]
     env_file: .env
+    ports: ["127.0.0.1:8000:8000"]
     environment:
       <<: *dburls
       FORWARDED_ALLOW_IPS: "*"
@@ -65,6 +76,7 @@ services:
     restart: unless-stopped
 
   caddy:
+    profiles: ["caddy"]
     image: caddy:2.8-alpine
     environment:
       API_DOMAIN: ${API_DOMAIN:?}

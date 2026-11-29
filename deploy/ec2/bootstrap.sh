@@ -49,5 +49,9 @@ MM_WEBHOOK_SECRET=$(gen)
 ENV
 fi
 
-sudo docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# PROXY=caddy (fresh host: Caddy takes 80/443) or PROXY=nginx (the host
+# already runs nginx + certbot; point a server block at 127.0.0.1:8000).
+profile=()
+[ "${PROXY:-caddy}" = caddy ] && profile=(--profile caddy)
+sudo docker compose -f docker-compose.prod.yml --env-file .env "${profile[@]}" up -d --build
 echo "API: https://$(grep ^API_DOMAIN= .env | cut -d= -f2)/readyz"
